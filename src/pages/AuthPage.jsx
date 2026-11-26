@@ -17,9 +17,10 @@ import './AuthPage.css';
  * - Bouton Neumorphic "Continuer avec Google"
  * - Lien "Créer mon entreprise"
  * - Mention de sécurité
+ * - NOUVEAU : Écran de confirmation d'activation après création de compte
  */
 export default function AuthPage({ onAuthSuccess }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset'
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset' | 'activation_pending'
 
   // Thème sombre / clair
   const [isDark, setIsDark] = useState(() => {
@@ -42,6 +43,8 @@ export default function AuthPage({ onAuthSuccess }) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [registeredEmail, setRegisteredEmail] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -105,7 +108,6 @@ export default function AuthPage({ onAuthSuccess }) {
     } catch {}
 
     try {
-      // Préparer l'email pour Supabase (si numéro de téléphone, transformer si nécessaire)
       const emailToUse = idVal.includes('@')
         ? idVal.toLowerCase()
         : `${idVal.replace(/\s+/g, '')}@stockpilot.local`;
@@ -117,11 +119,12 @@ export default function AuthPage({ onAuthSuccess }) {
 
       if (err) {
         console.warn('Supabase Auth response:', err.message);
-        if (err.message.includes('Invalid login credentials')) {
+        if (err.message.includes('Email not confirmed') || err.message.includes('not confirmed')) {
+          setRegisteredEmail(emailToUse);
+          setError("Validation requise : Votre adresse e-mail n'a pas encore été confirmée. Veuillez ouvrir votre boîte e-mail et cliquer sur le lien de validation pour activer votre compte.");
+          setShowDemoPrompt(false);
+        } else if (err.message.includes('Invalid login credentials')) {
           setError('Identifiant ou mot de passe incorrect.');
-          setShowDemoPrompt(true);
-        } else if (err.message.includes('Email not confirmed')) {
-          setError('Veuillez confirmer votre e-mail avant de vous connecter.');
           setShowDemoPrompt(true);
         } else if (err.message.includes('Too many requests')) {
           setError('Trop de tentatives. Veuillez patienter quelques minutes.');
@@ -163,52 +166,123 @@ export default function AuthPage({ onAuthSuccess }) {
     }
   };
 
-  // --- INSCRIPTION (CRÉER MON ENTREPRISE) ---
+  // --- INSCRIPTION (CRÉER MON ENTREPRISE AVEC VÉRIFICATION STRICTE) ---
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
 
-    if (!fullName.trim()) return setError('Le nom complet est requis.');
-    if (!companyName.trim()) return setError('Le nom de votre entreprise est requis.');
-    if (!identifier.trim()) return setError('Une adresse e-mail est requise.');
-    if (password.length < 8) return setError('Le mot de passe doit comporter au moins 8 caractères.');
-    if (password !== confirmPassword) return setError('Les mots de passe ne correspondent pas.');
+    const trimmedName = fullName.trim();
+    const trimmedCompany = companyName.trim();
+    const trimmedEmail = identifier.trim().toLowerCase();
+    const trimmedPhone = phone.trim();
+
+    // 1. Vérification Nom complet
+    if (!trimmedName || trimmedName.length < 2) {
+      setError('Veuillez renseigner un nom complet valide (au moins 2 caractères).');
+      return;
+    }
+
+    // 2. Vérification Nom entreprise
+    if (!trimmedCompany || trimmedCompany.length < 2) {
+      setError("Veuillez renseigner le nom de votre entreprise ou boutique.");
+      return;
+    }
+
+    // 3. Vérification Téléphone
+    const cleanPhone = trimmedPhone.replace(/[\s\-\+\(\)]/g, '');
+    if (!cleanPhone || cleanPhone.length < 8) {
+      setError("Veuillez renseigner un numéro de téléphone ou WhatsApp valide (au moins 8 chiffres).");
+      return;
+    }
+
+    // 4. Vérification format E-mail rigoureux (vérification que c'est un vrai email pour recevoir le message)
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
+      setError("Veuillez renseigner une adresse e-mail valide (ex: contact@entreprise.tg) pour recevoir votre lien de confirmation.");
+      return;
+    }
+
+    // 5. Vérification Mot de passe
+    if (password.length < 8) {
+      setError('Le mot de passe doit comporter au moins 8 caractères.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Les mots de passe saisis ne correspondent pas.');
+      return;
+    }
 
     setLoading(true);
     try {
-      const emailToUse = identifier.includes('@')
-        ? identifier.trim().toLowerCase()
-        : `${identifier.trim().replace(/\s+/g, '')}@stockpilot.local`;
-
       const { data, error: err } = await supabase.auth.signUp({
-        email: emailToUse,
+        email: trimmedEmail,
         password,
         options: {
           data: {
-            full_name: fullName.trim(),
-            company_name: companyName.trim()
-          }
+            full_name: trimmedName,
+            company_name: trimmedCompany,
+            phone: trimmedPhone
+          },
+          emailRedirectTo: window.location.origin
         }
       });
 
       if (err) {
-        if (err.message.includes('User already registered')) {
-          setError('Cet e-mail est déjà utilisé. Connectez-vous.');
+        if (err.message.includes('User already registered') || err.message.includes('already exists')) {
+          setError('Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.');
         } else {
           setError(err.message || "Erreur lors de la création du compte.");
         }
         return;
       }
 
-      if (data?.session) {
-        onAuthSuccess(data.session);
-      } else {
-        setSuccessMsg('Compte créé avec succès ! Vous pouvez maintenant vous connecter.');
-        switchMode('login');
+      // Si Supabase indique que le compte existe déjà (identities vide)
+      if (data?.user?.identities && data.user.identities.length === 0) {
+        setError('Cette adresse e-mail est déjà associée à un compte. Connectez-vous.');
+        return;
       }
+
+      // EXIGENCE STRICTE : Déconnecter immédiatement toute session temporaire !
+      // Le compte DOIT impérativement être validé par le lien envoyé sur l'email avant toute première utilisation.
+      try {
+        await supabase.auth.signOut();
+      } catch {}
+
+      setRegisteredEmail(trimmedEmail);
+      setMode('activation_pending');
     } catch {
       setError('Une erreur inattendue est survenue.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- RENVOYER L'E-MAIL DE VALIDATION ---
+  const handleResendActivation = async () => {
+    const targetEmail = registeredEmail || identifier;
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setError("Veuillez renseigner une adresse e-mail valide.");
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const { error: err } = await supabase.auth.resend({
+        type: 'signup',
+        email: targetEmail.trim().toLowerCase(),
+        options: {
+          emailRedirectTo: window.location.origin
+        }
+      });
+      if (err) {
+        setError("Erreur : " + err.message);
+      } else {
+        setSuccessMsg(`Un nouvel e-mail de validation a été envoyé à ${targetEmail}. Veuillez consulter votre boîte de réception.`);
+      }
+    } catch {
+      setError("Impossible d'envoyer l'e-mail. Vérifiez votre connexion.");
     } finally {
       setLoading(false);
     }
@@ -275,7 +349,6 @@ export default function AuthPage({ onAuthSuccess }) {
       }
     } catch (e) {
       console.warn('Fallback Google :', e);
-      // Connexion directe en mode Google
       const googleSession = {
         user: {
           id: 'google-user-active',
@@ -310,7 +383,6 @@ export default function AuthPage({ onAuthSuccess }) {
           title={isDark ? "Passer en thème clair" : "Passer en thème sombre"}
         >
           {isDark ? (
-            /* Icône Soleil */
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="5"/>
               <line x1="12" y1="1" x2="12" y2="3"/>
@@ -323,7 +395,6 @@ export default function AuthPage({ onAuthSuccess }) {
               <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
             </svg>
           ) : (
-            /* Icône Lune (conforme à l'image) */
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
             </svg>
@@ -333,7 +404,6 @@ export default function AuthPage({ onAuthSuccess }) {
         {/* ── LOGO AVEC BADGE CIRCULAIRE & CUBE VERT ── */}
         <div className="sp-brand-header">
           <div className="sp-cube-badge">
-            {/* Cube isométrique vert 3D conforme au logo */}
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
               <path d="m3.3 7 8.7 5 8.7-5"/>
@@ -346,13 +416,12 @@ export default function AuthPage({ onAuthSuccess }) {
         </div>
 
         {/* ══════════════════════════════════════════════════
-            MODE 1 : CONNEXION (Conforme pixel-perfect à l'image)
+            MODE 1 : CONNEXION
             ══════════════════════════════════════════════════ */}
         {mode === 'login' && (
           <form className="sp-form" onSubmit={handleLogin}>
             <h2 className="sp-section-heading">Connexion</h2>
 
-            {/* Alertes d'erreur ou de succès */}
             {error && (
               <div className="sp-alert sp-alert-error">
                 <span className="sp-alert-icon">⚠️</span>
@@ -366,7 +435,20 @@ export default function AuthPage({ onAuthSuccess }) {
               </div>
             )}
 
-            {/* Proposition Mode Démo si les identifiants Supabase ne sont pas encore créés */}
+            {/* Lien pour renvoyer le mail si non activé */}
+            {error && error.includes("activé") && (
+              <div style={{ textAlign: 'center', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="sp-link-action"
+                  onClick={handleResendActivation}
+                  style={{ fontSize: '0.85rem' }}
+                >
+                  Renvoyer l'e-mail de confirmation
+                </button>
+              </div>
+            )}
+
             {showDemoPrompt && (
               <div className="sp-demo-box">
                 <p>Compte non trouvé dans votre base ? Vous pouvez entrer directement en mode démonstration :</p>
@@ -379,7 +461,6 @@ export default function AuthPage({ onAuthSuccess }) {
             {/* Champ 1 : E-mail ou téléphone */}
             <div className="sp-input-group">
               <span className="sp-input-icon">
-                {/* Icône Enveloppe */}
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect width="20" height="16" x="2" y="4" rx="3"/>
                   <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
@@ -399,7 +480,6 @@ export default function AuthPage({ onAuthSuccess }) {
             {/* Champ 2 : Mot de passe avec bouton œil */}
             <div className="sp-input-group">
               <span className="sp-input-icon">
-                {/* Icône Cadenas */}
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
                   <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -421,7 +501,6 @@ export default function AuthPage({ onAuthSuccess }) {
                 aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
                 tabIndex={-1}
               >
-                {/* Icône Œil avec pupille conforme */}
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   {showPassword ? (
                     <>
@@ -512,7 +591,7 @@ export default function AuthPage({ onAuthSuccess }) {
         )}
 
         {/* ══════════════════════════════════════════════════
-            MODE 2 : CRÉER MON ENTREPRISE (Même design Neumorphic)
+            MODE 2 : CRÉER MON ENTREPRISE
             ══════════════════════════════════════════════════ */}
         {mode === 'register' && (
           <form className="sp-form" onSubmit={handleRegister}>
@@ -555,14 +634,31 @@ export default function AuthPage({ onAuthSuccess }) {
               <input
                 type="text"
                 className="sp-neu-input"
-                placeholder="Nom de l'entreprise (ex: Boutique Centrale)"
+                placeholder="Nom de votre entreprise"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
                 required
               />
             </div>
 
-            {/* E-mail */}
+            {/* Numéro WhatsApp / Téléphone */}
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                </svg>
+              </span>
+              <input
+                type="tel"
+                className="sp-neu-input"
+                placeholder="Numéro WhatsApp ou Téléphone (ex: 90 12 34 56)"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                required
+              />
+            </div>
+
+            {/* E-mail professionnel à valider */}
             <div className="sp-input-group">
               <span className="sp-input-icon">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -573,7 +669,7 @@ export default function AuthPage({ onAuthSuccess }) {
               <input
                 type="email"
                 className="sp-neu-input"
-                placeholder="E-mail professionnel"
+                placeholder="E-mail professionnel (pour validation)"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
@@ -669,7 +765,81 @@ export default function AuthPage({ onAuthSuccess }) {
         )}
 
         {/* ══════════════════════════════════════════════════
-            MODE 3 : MOT DE PASSE OUBLIÉ
+            MODE 3 : ACTIVATION EN ATTENTE (MESSAGE DE CONFIRMATION)
+            ══════════════════════════════════════════════════ */}
+        {mode === 'activation_pending' && (
+          <div className="sp-form sp-activation-wrap">
+            <div className="sp-activation-badge">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect width="20" height="16" x="2" y="4" rx="3"/>
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+              </svg>
+            </div>
+
+            <h2 className="sp-section-heading" style={{ margin: '0.85rem 0 0.35rem' }}>Activation du compte</h2>
+            <p className="sp-section-sub">Un e-mail de confirmation vous a été envoyé</p>
+
+            <div className="sp-activation-box">
+              <p className="sp-activation-lead">
+                Félicitations <b>{fullName || 'Responsable'}</b> ! Les informations de votre entreprise <b>{companyName || 'StockPilot'}</b> ont été enregistrées avec succès.
+              </p>
+              <div style={{ margin: '10px 0', padding: '10px 14px', borderRadius: 12, background: 'rgba(5, 150, 105, 0.08)', fontSize: '0.85rem', lineHeight: 1.6, textAlign: 'left' }}>
+                <div>🏢 <b>Entreprise :</b> {companyName || 'Non précisé'}</div>
+                <div>👤 <b>Responsable :</b> {fullName || 'Non précisé'}</div>
+                {phone && <div>📞 <b>Téléphone :</b> {phone}</div>}
+                <div>✉️ <b>E-mail :</b> {registeredEmail || identifier}</div>
+              </div>
+              <p className="sp-activation-desc" style={{ marginTop: 12 }}>
+                Pour vérifier vos informations et activer votre compte, un message contenant votre lien de confirmation a été expédié à :
+              </p>
+              <div className="sp-activation-email-pill">
+                {registeredEmail || identifier}
+              </div>
+              <p className="sp-activation-note">
+                🔒 <b>Validation obligatoire :</b> L'accès reste bloqué tant que vous n'avez pas cliqué sur le lien de confirmation reçu dans votre boîte e-mail. Dès validation, votre boutique s'ouvrira totalement vierge (0 article, 0 FCFA de vente) : vous pourrez alors enregistrer vos premiers produits et vos chiffres s'afficheront en temps réel.
+              </p>
+            </div>
+
+            {error && (
+              <div className="sp-alert sp-alert-error" style={{ margin: '0 0 1rem' }}>
+                <span className="sp-alert-icon">⚠️</span>
+                <span>{error}</span>
+              </div>
+            )}
+            {successMsg && (
+              <div className="sp-alert sp-alert-success" style={{ margin: '0 0 1rem' }}>
+                <span className="sp-alert-icon">✓</span>
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="sp-btn-primary"
+              onClick={() => {
+                setIdentifier(registeredEmail || identifier);
+                switchMode('login');
+                setSuccessMsg('Une fois le lien e-mail cliqué, saisissez votre mot de passe pour vous connecter.');
+              }}
+            >
+              <span>Se connecter à mon compte</span>
+            </button>
+
+            <div className="sp-switch-box" style={{ marginTop: '1.25rem' }}>
+              <span>Vous n'avez pas reçu l'e-mail ? </span>
+              <button
+                type="button"
+                className="sp-link-action"
+                onClick={handleResendActivation}
+              >
+                Renvoyer le lien
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════
+            MODE 4 : MOT DE PASSE OUBLIÉ
             ══════════════════════════════════════════════════ */}
         {mode === 'reset' && (
           <form className="sp-form" onSubmit={handleReset}>

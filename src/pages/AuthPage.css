@@ -512,6 +512,95 @@
   filter: brightness(0.95);
 }
 
+/* ── ÉCRAN D'ACTIVATION / CONFIRMATION DU COMPTE ── */
+.sp-activation-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.sp-activation-badge {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background-color: #ebeef3;
+  display: grid;
+  place-items: center;
+  box-shadow: 
+    6px 6px 14px #cfd4de,
+    -6px -6px 14px #ffffff;
+  margin-bottom: 0.5rem;
+}
+
+.sp-activation-box {
+  background-color: #e5e9f0;
+  border-radius: 20px;
+  padding: 1.25rem 1.15rem;
+  box-shadow: 
+    inset 3px 3px 6px #c5cbd7,
+    inset -3px -3px 6px #ffffff;
+  margin: 0.5rem 0 1.25rem;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.sp-activation-lead {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin: 0 0 0.5rem;
+}
+
+.sp-activation-desc {
+  font-size: 0.85rem;
+  color: #64748b;
+  margin: 0 0 0.65rem;
+}
+
+.sp-activation-email-pill {
+  display: inline-block;
+  background-color: #ffffff;
+  color: #046a38;
+  font-weight: 700;
+  font-size: 0.92rem;
+  padding: 0.4rem 1rem;
+  border-radius: 99px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  margin-bottom: 0.75rem;
+  word-break: break-all;
+}
+
+.sp-activation-note {
+  font-size: 0.8rem;
+  color: #64748b;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.sp-dark-mode .sp-activation-badge {
+  background-color: #12192e;
+  box-shadow: 
+    5px 5px 12px #070a14,
+    -5px -5px 12px #1d284a;
+}
+
+.sp-dark-mode .sp-activation-box {
+  background-color: #0c1222;
+  box-shadow: 
+    inset 3px 3px 6px #050812,
+    inset -3px -3px 6px #192340;
+}
+
+.sp-dark-mode .sp-activation-lead {
+  color: #f8fafc;
+}
+
+.sp-dark-mode .sp-activation-email-pill {
+  background-color: #162036;
+  color: #34d399;
+}
+
 /* ══════════════════════════════════════════════════
    MODE SOMBRE (DARK NEUMORPHISM)
    ══════════════════════════════════════════════════ */

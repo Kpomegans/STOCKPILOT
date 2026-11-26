@@ -249,31 +249,48 @@ export default function App() {
   const [newPinInput, setNewPinInput] = useState('');
   const [changePinError, setChangePinError] = useState('');
 
-  // 1. MONTANT INITIAL DU DASHBOARD (Initialisé à 184 500 FCFA ou sauvegardé)
+  // --- GESTION DE L'UTILISATEUR ET ISOLATION DES DONNÉES ---
+  const currentUser = supabaseSession?.user;
+  const currentUserId = currentUser?.id || 'guest';
+  const isDemo = currentUserId === 'demo-proprio';
+  const userCompany = currentUser?.user_metadata?.company_name || (isDemo ? 'Boutique Centrale' : 'Mon Entreprise');
+
+  // 1. MONTANT INITIAL DU DASHBOARD (0 FCFA pour tout compte réel)
   const [initialBaseAmount, setInitialBaseAmount] = useState(() => {
-    const saved = localStorage.getItem('sp_base_amount');
+    if (!isDemo) return 0;
+    const saved = localStorage.getItem('sp_demo_base_amount');
     return saved !== null ? Number(saved) : INITIAL_BASELINE_SALES;
   });
 
   const [initialBaseCount, setInitialBaseCount] = useState(() => {
-    const saved = localStorage.getItem('sp_base_count');
+    if (!isDemo) return 0;
+    const saved = localStorage.getItem('sp_demo_base_count');
     return saved !== null ? Number(saved) : INITIAL_BASELINE_COUNT;
   });
 
-  // 2. LISTE DES PRODUITS
+  // 2. LISTE DES PRODUITS (0 au départ pour un nouveau compte réel)
   const [products, setProducts] = useState(() => {
-    const saved = localStorage.getItem('sp_react_products');
+    if (!isDemo) {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_products`);
+      return saved ? JSON.parse(saved) : [];
+    }
+    const saved = localStorage.getItem('sp_demo_products');
     return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
   });
 
-  // 3. NOUVELLES VENTES RÉALISÉES
+  // 3. NOUVELLES VENTES RÉALISÉES (0 au départ pour un nouveau compte réel)
   const [newSales, setNewSales] = useState(() => {
-    const saved = localStorage.getItem('sp_new_sales');
+    const key = isDemo ? 'sp_demo_sales' : `sp_u_${currentUserId}_sales`;
+    const saved = localStorage.getItem(key);
     return saved ? JSON.parse(saved) : [];
   });
 
   const [clients, setClients] = useState(() => {
-    const saved = localStorage.getItem('sp_react_clients');
+    if (!isDemo) {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_clients`);
+      return saved ? JSON.parse(saved) : [{ n: 'Client de passage', tel: '' }];
+    }
+    const saved = localStorage.getItem('sp_demo_clients');
     return saved ? JSON.parse(saved) : [
       { n: 'Client de passage', tel: '' },
       { n: 'Mme Amavi', tel: '90 12 34 56' },
@@ -282,7 +299,11 @@ export default function App() {
   });
 
   const [closedDays, setClosedDays] = useState(() => {
-    const saved = localStorage.getItem('sp_react_closed');
+    if (!isDemo) {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_closed`);
+      return saved ? JSON.parse(saved) : [];
+    }
+    const saved = localStorage.getItem('sp_demo_closed');
     return saved ? JSON.parse(saved) : [
       { date: '11/11/2026', tot: 159000, n: 16, by: 'Propriétaire' }
     ];
@@ -315,7 +336,11 @@ export default function App() {
 
   // --- BOUTIQUES & MULTI-MAGASINS ---
   const [shops, setShops] = useState(() => {
-    const saved = localStorage.getItem('sp_shops');
+    if (!isDemo) {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_shops`);
+      return saved ? JSON.parse(saved) : [{ co: userCompany, st: ['Magasin principal'] }];
+    }
+    const saved = localStorage.getItem('sp_demo_shops');
     return saved ? JSON.parse(saved) : [
       { co: 'Boutique Centrale', st: ['Magasin principal', 'Dépôt Lomé'] },
       { co: 'Épicerie Mawuli', st: ['Magasin Kara', 'Magasin Atakpamé'] }
@@ -323,7 +348,11 @@ export default function App() {
   });
 
   const [currentShop, setCurrentShop] = useState(() => {
-    const saved = localStorage.getItem('sp_current_shop');
+    if (!isDemo) {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_current_shop`);
+      return saved ? JSON.parse(saved) : { co: userCompany, st: 'Magasin principal' };
+    }
+    const saved = localStorage.getItem('sp_demo_current_shop');
     return saved ? JSON.parse(saved) : { co: 'Boutique Centrale', st: 'Magasin principal' };
   });
 
@@ -331,7 +360,7 @@ export default function App() {
   const [showAddShopForm, setShowAddShopForm] = useState(false);
   const [newShopType, setNewShopType] = useState('Magasin');
   const [newShopName, setNewShopName] = useState('');
-  const [newShopCompany, setNewShopCompany] = useState('Boutique Centrale');
+  const [newShopCompany, setNewShopCompany] = useState(userCompany);
 
   // --- RÉCEPTION LIBRE DE STOCK (NON LIMITÉE À 10) ---
   const [restockQtyInputs, setRestockQtyInputs] = useState({});
@@ -339,97 +368,152 @@ export default function App() {
   const [modalRestockProduct, setModalRestockProduct] = useState(1);
   const [modalRestockQty, setModalRestockQty] = useState('');
 
-  // Sauvegardes persistantes
+  // Synchronisation des états locaux lors de la connexion ou changement de session
   useEffect(() => {
-    localStorage.setItem('sp_shops', JSON.stringify(shops));
-  }, [shops]);
+    if (!supabaseSession) return;
+    const uid = supabaseSession.user?.id || 'guest';
+    const isDemoUser = uid === 'demo-proprio';
+    const compName = supabaseSession.user?.user_metadata?.company_name || (isDemoUser ? 'Boutique Centrale' : 'Mon Entreprise');
+
+    if (isDemoUser) {
+      const p = localStorage.getItem('sp_demo_products');
+      setProducts(p ? JSON.parse(p) : INITIAL_PRODUCTS);
+      const s = localStorage.getItem('sp_demo_sales');
+      setNewSales(s ? JSON.parse(s) : []);
+      const ba = localStorage.getItem('sp_demo_base_amount');
+      setInitialBaseAmount(ba !== null ? Number(ba) : INITIAL_BASELINE_SALES);
+      const bc = localStorage.getItem('sp_demo_base_count');
+      setInitialBaseCount(bc !== null ? Number(bc) : INITIAL_BASELINE_COUNT);
+      const cl = localStorage.getItem('sp_demo_clients');
+      setClients(cl ? JSON.parse(cl) : [{ n: 'Client de passage', tel: '' }, { n: 'Mme Amavi', tel: '90 12 34 56' }]);
+      const sh = localStorage.getItem('sp_demo_shops');
+      setShops(sh ? JSON.parse(sh) : [{ co: 'Boutique Centrale', st: ['Magasin principal', 'Dépôt Lomé'] }]);
+      const csh = localStorage.getItem('sp_demo_current_shop');
+      setCurrentShop(csh ? JSON.parse(csh) : { co: 'Boutique Centrale', st: 'Magasin principal' });
+    } else {
+      // COMPTE RÉEL TOUT NEUF : AUCUNE DONNÉE PRÉEXISTANTE
+      const p = localStorage.getItem(`sp_u_${uid}_products`);
+      setProducts(p ? JSON.parse(p) : []);
+      const s = localStorage.getItem(`sp_u_${uid}_sales`);
+      setNewSales(s ? JSON.parse(s) : []);
+      setInitialBaseAmount(0);
+      setInitialBaseCount(0);
+      const cl = localStorage.getItem(`sp_u_${uid}_clients`);
+      setClients(cl ? JSON.parse(cl) : [{ n: 'Client de passage', tel: '' }]);
+      const sh = localStorage.getItem(`sp_u_${uid}_shops`);
+      setShops(sh ? JSON.parse(sh) : [{ co: compName, st: ['Magasin principal'] }]);
+      const csh = localStorage.getItem(`sp_u_${uid}_current_shop`);
+      setCurrentShop(csh ? JSON.parse(csh) : { co: compName, st: 'Magasin principal' });
+      const cd = localStorage.getItem(`sp_u_${uid}_closed`);
+      setClosedDays(cd ? JSON.parse(cd) : []);
+      setNewShopCompany(compName);
+    }
+  }, [supabaseSession]);
+
+  // Sauvegardes persistantes strictement isolées par utilisateur
+  useEffect(() => {
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'shops', JSON.stringify(shops));
+  }, [shops, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
-    localStorage.setItem('sp_current_shop', JSON.stringify(currentShop));
-  }, [currentShop]);
-
-  // Sauvegardes persistantes
-  useEffect(() => {
-    localStorage.setItem('sp_base_amount', String(initialBaseAmount));
-  }, [initialBaseAmount]);
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'current_shop', JSON.stringify(currentShop));
+  }, [currentShop, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
-    localStorage.setItem('sp_base_count', String(initialBaseCount));
-  }, [initialBaseCount]);
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'products', JSON.stringify(products));
+  }, [products, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
-    localStorage.setItem('sp_react_products', JSON.stringify(products));
-  }, [products]);
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'sales', JSON.stringify(newSales));
+  }, [newSales, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
-    localStorage.setItem('sp_new_sales', JSON.stringify(newSales));
-  }, [newSales]);
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'clients', JSON.stringify(clients));
+  }, [clients, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
-    localStorage.setItem('sp_react_clients', JSON.stringify(clients));
-  }, [clients]);
-
-  useEffect(() => {
-    localStorage.setItem('sp_react_closed', JSON.stringify(closedDays));
-  }, [closedDays]);
+    if (!supabaseSession) return;
+    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
+    localStorage.setItem(pfx + 'closed', JSON.stringify(closedDays));
+  }, [closedDays, isDemo, currentUserId, supabaseSession]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('sp_theme', theme);
   }, [theme]);
 
-  // --- SYNCHRONISATION SUPABASE (DONNÉES EN DIRECT + FALLBACK LOCAL) ---
+  // --- SYNCHRONISATION SUPABASE (DONNÉES EN DIRECT + ISOLATION PAR UTILISATEUR) ---
   useEffect(() => {
     let isMounted = true;
+    if (!supabaseSession) return;
+
+    const uid = supabaseSession?.user?.id;
+    if (!uid || uid === 'demo-proprio') {
+      setDbStatus('connected');
+      return;
+    }
 
     async function syncWithSupabase() {
       try {
-        // 1. Charger les produits depuis Supabase
+        // 1. Charger les produits enregistrés par cet utilisateur
         const { data: prodData, error: prodErr } = await supabase
           .from('products')
-          .select('*')
-          .order('id', { ascending: true });
-
-        if (!prodErr && prodData && prodData.length > 0 && isMounted) {
-          setProducts(prodData);
-          setDbStatus('connected');
-        } else if (prodErr) {
-          if (isMounted) setDbStatus('offline');
-        }
-
-        // 2. Charger les clients
-        const { data: clientData, error: clientErr } = await supabase
-          .from('clients')
           .select('*');
 
-        if (!clientErr && clientData && clientData.length > 0 && isMounted) {
-          setClients(clientData);
+        if (!prodErr && isMounted) {
+          setDbStatus('connected');
+          // Si l'utilisateur a des produits enregistrés dans Supabase, les charger
+          // Si prodData est vide, c'est un compte tout neuf : products reste vide []
+          if (prodData && prodData.length > 0) {
+            setProducts(prodData.map((p) => ({
+              id: p.id,
+              n: p.name || p.n,
+              p: Number(p.sell_price || p.p || 0),
+              buy: Number(p.buy_price || p.buy || 0),
+              s: Number(p.s || 0),
+              min: Number(p.min_stock_alert || p.min || 5)
+            })));
+          }
+        } else if (prodErr && isMounted) {
+          setDbStatus('offline');
         }
 
-        // 3. Charger les ventes récentes
+        // 2. Charger les ventes réelles de cet utilisateur
         const { data: salesData, error: salesErr } = await supabase
           .from('sales')
           .select('*')
           .order('created_at', { ascending: false })
           .limit(50);
 
-        if (!salesErr && salesData && salesData.length > 0 && isMounted) {
-          const formatted = salesData.map((s) => ({
-            no: s.ticket_no,
-            cl: s.client_name,
-            t: s.time,
-            date: s.date,
-            pay: s.payment_method,
-            tot: Number(s.total),
-            sub: Number(s.subtotal),
-            d: Number(s.discount),
-            rcv: Number(s.amount_received),
-            chg: Number(s.change_returned),
-            items: s.items || [],
-            dashboardTotalAfter: Number(s.dashboard_total_after)
-          }));
-          setNewSales(formatted);
-          if (isMounted) setDbStatus('connected');
+        if (!salesErr && salesData && isMounted) {
+          if (salesData.length > 0) {
+            const formatted = salesData.map((s) => ({
+              no: s.ticket_no,
+              cl: s.client_name,
+              t: s.time,
+              date: s.date,
+              pay: s.payment_method,
+              tot: Number(s.total),
+              sub: Number(s.subtotal),
+              d: Number(s.discount),
+              rcv: Number(s.amount_received),
+              chg: Number(s.change_returned),
+              items: s.items || [],
+              dashboardTotalAfter: Number(s.dashboard_total_after)
+            }));
+            setNewSales(formatted);
+          }
+          setDbStatus('connected');
         }
       } catch (e) {
         if (isMounted) setDbStatus('offline');
@@ -441,7 +525,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [supabaseSession]);
 
   // Sauvegardes de sécurité
   useEffect(() => {
@@ -552,35 +636,63 @@ export default function App() {
   const totalSalesCountToday = initialBaseCount + newSales.length;
   const avgBasket = totalSalesCountToday ? Math.round(totalDashboardToday / totalSalesCountToday) : 0;
 
-  // Répartition par mode de règlement
+  // Répartition par mode de règlement (100% dynamique)
   const paymentBreakdown = useMemo(() => {
-    // Répartition de base proportionnelle
     const res = {
-      'Espèces': Math.round(initialBaseAmount * 0.52),
-      'Flooz': Math.round(initialBaseAmount * 0.30),
-      'T-Money': Math.round(initialBaseAmount * 0.18)
+      'Espèces': isDemo ? Math.round(initialBaseAmount * 0.52) : 0,
+      'Flooz': isDemo ? Math.round(initialBaseAmount * 0.30) : 0,
+      'T-Money': isDemo ? Math.round(initialBaseAmount * 0.18) : 0
     };
     newSales.forEach((s) => {
       res[s.pay] = (res[s.pay] || 0) + s.tot;
     });
     return res;
-  }, [initialBaseAmount, newSales]);
+  }, [initialBaseAmount, newSales, isDemo]);
+
+  // Produits les plus vendus calculés dynamiquement à partir des ventes réelles
+  const topSoldProducts = useMemo(() => {
+    if (isDemo && newSales.length === 0) {
+      return [
+        { name: 'Sucre 1 kg', count: 42, isLow: true },
+        { name: 'Huile végétale 1 L', count: 31, isLow: true },
+        { name: 'Eau minérale 1,5 L', count: 27, isLow: false }
+      ];
+    }
+    const map = {};
+    newSales.forEach((sale) => {
+      (sale.items || []).forEach((item) => {
+        if (!map[item.n]) {
+          map[item.n] = { name: item.n, count: 0, revenue: 0 };
+        }
+        map[item.n].count += Number(item.q || 0);
+        map[item.n].revenue += Number(item.p || 0) * Number(item.q || 0);
+      });
+    });
+    return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 5);
+  }, [newSales, isDemo]);
 
   // Graphique d'évolution réactif
   const chartPoints = useMemo(() => {
-    const data7 = [98000, 121000, 87000, 142000, 133000, 159000, totalDashboardToday];
-    const data30 = Array.from({ length: 30 }, (_, i) => (i === 29 ? totalDashboardToday : Math.round(90000 + Math.sin(i / 3) * 28000 + i * 2200)));
-    const d = period === 7 ? data7 : data30;
+    let d;
+    if (!isDemo && totalDashboardToday === 0 && newSales.length === 0) {
+      d = period === 7 ? [0, 0, 0, 0, 0, 0, 0] : Array(30).fill(0);
+    } else if (isDemo) {
+      const data7 = [98000, 121000, 87000, 142000, 133000, 159000, totalDashboardToday];
+      const data30 = Array.from({ length: 30 }, (_, i) => (i === 29 ? totalDashboardToday : Math.round(90000 + Math.sin(i / 3) * 28000 + i * 2200)));
+      d = period === 7 ? data7 : data30;
+    } else {
+      const base = period === 7 ? [0, 0, 0, 0, 0, 0] : Array(29).fill(0);
+      d = [...base, totalDashboardToday];
+    }
     const max = Math.max(...d, 1000) * 1.15;
-    const W = 460;
-    const H = 130;
-    const step = (W - 20) / (d.length - 1);
-    const pts = d.map((v, i) => [10 + i * step, H - (v / max) * (H - 20)]);
-    const path = pts.map((pt, i) => (i === 0 ? 'M' : 'L') + pt[0].toFixed(1) + ' ' + pt[1].toFixed(1)).join(' ');
-    const last = pts[pts.length - 1];
+    const step = 264 / (d.length - 1);
+    const pts = d.map((v, i) => [40 + i * step, 136 - (v / max) * 96]);
+    const svgPath = pts.map((pt, i) => (i === 0 ? 'M' : 'L') + pt[0].toFixed(1) + ' ' + pt[1].toFixed(1)).join(' ');
+    const svgArea = svgPath + ` L${pts[pts.length - 1][0].toFixed(1)} 136 L40 136 Z`;
+    const lastY = pts[pts.length - 1][1];
     const totalP = d.reduce((a, b) => a + b, 0);
-    return { pts, path, last, W, H, totalP, d };
-  }, [period, totalDashboardToday]);
+    return { pts, svgPath, svgArea, lastY, totalP, d };
+  }, [period, totalDashboardToday, newSales.length, isDemo]);
 
   // Panier en cours
   const cartLines = useMemo(() => {
@@ -916,7 +1028,13 @@ export default function App() {
         <div>
           <span className="big" id="hT">{hideAmounts ? '••••••' : fmt(totalDashboardToday)}</span>{' '}
           <small className="big"><small>FCFA</small></small>
-          <span className="trend" id="trd">▲ 12 % vs hier</span>
+          {totalDashboardToday > 0 ? (
+            <span className="trend" id="trd">▲ +{fmt(totalDashboardToday)} FCFA</span>
+          ) : (
+            <span className="trend" id="trd" style={{ background: 'rgba(255, 255, 255, 0.2)', color: '#fff' }}>
+              Nouveau compte · 0 FCFA
+            </span>
+          )}
         </div>
 
         <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -945,6 +1063,74 @@ export default function App() {
           ========================================================= */}
       {currentTab === 'accueil' && (
         <main className="dashboard-grid">
+          {/* CARTE DE BIENVENUE SI COMPTE VIERGE (0 PRODUIT) */}
+          {products.length === 0 && (
+            <div
+              className="card"
+              style={{
+                background: 'linear-gradient(135deg, rgba(5, 74, 41, 0.08), rgba(77, 220, 23, 0.12))',
+                border: '1.5px solid rgba(77, 220, 23, 0.35)',
+                padding: '1.5rem',
+                borderRadius: '1.25rem',
+                marginBottom: '1rem',
+                textAlign: 'center'
+              }}
+            >
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: '50%',
+                  background: '#054a29',
+                  color: '#4ddc17',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '0.75rem'
+                }}
+              >
+                <PackagePlus size={28} />
+              </div>
+              <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.2rem', color: 'var(--ink)' }}>
+                Bienvenue dans votre boutique {currentShop.co} !
+              </h3>
+              <p
+                style={{
+                  color: 'var(--mute)',
+                  fontSize: '0.92rem',
+                  maxWidth: 480,
+                  margin: '0 auto 1.25rem',
+                  lineHeight: 1.5
+                }}
+              >
+                Votre compte est configuré et prêt. Il ne contient pour l'instant aucune donnée : vos chiffres, graphiques et statistiques apparaîtront au fur et à mesure que vous enregistrerez vos produits et vos encaissements.
+              </p>
+              <button
+                onClick={() => {
+                  setCurrentTab('stock');
+                  setShowNewProd(true);
+                }}
+                style={{
+                  background: 'linear-gradient(135deg, #054a29, #097341)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '999px',
+                  padding: '0.8rem 1.8rem',
+                  fontWeight: 700,
+                  fontSize: '0.95rem',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  boxShadow: '0 6px 16px rgba(5, 74, 41, 0.25)'
+                }}
+              >
+                <Plus size={18} />
+                <span>Ajouter mon premier produit</span>
+              </button>
+            </div>
+          )}
+
           {/* Ligne 1 : KPI */}
           <div className="grid2">
             <div className="card kpi">
@@ -996,7 +1182,7 @@ export default function App() {
               </div>
             </div>
             <div style={{ color: 'var(--mute)', fontSize: 13, marginTop: 4 }}>
-              Total sur {period} jours : <b>{hideAmounts ? '••••••' : `${fmt(period === 7 ? 924500 : 3850000)} FCFA`}</b>
+              Total sur {period} jours : <b>{hideAmounts ? '••••••' : `${fmt(chartPoints.totalP)} FCFA`}</b>
             </div>
 
             <div className="chart-container" style={{ marginTop: 8 }}>
@@ -1015,23 +1201,23 @@ export default function App() {
                 <line x1="40" x2="306" y1="100" y2="100" stroke="var(--line)" strokeDasharray="3 4" />
                 <text x="34" y="104" fontSize="10" fill="var(--mute)" textAnchor="end">{hideAmounts ? '' : '50 k'}</text>
 
-                {/* Courbe remplie et trait */}
+                {/* Courbe remplie et trait dynamiques */}
                 <path
-                  d="M40 110 L84 94 L128 116 L172 72 L216 78 L260 58 L304 40 L304 136 L40 136 Z"
+                  d={chartPoints.svgArea}
                   fill="url(#chartGradV2)"
                 />
                 <path
-                  d="M40 110 L84 94 L128 116 L172 72 L216 78 L260 58 L304 40"
+                  d={chartPoints.svgPath}
                   fill="none"
                   stroke="#0bb35f"
                   strokeWidth="3"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                {/* Point final jaune/vert */}
-                <circle cx="304" cy="40" r="5" fill="#4ddc17" stroke="#054a29" strokeWidth="2.5" />
+                {/* Point final */}
+                <circle cx="304" cy={chartPoints.lastY} r="5" fill="#4ddc17" stroke="#054a29" strokeWidth="2.5" />
                 {!hideAmounts && (
-                  <text x="304" y="28" fontSize="11" fontWeight="700" fill="var(--ink)" textAnchor="end">
+                  <text x="304" y={Math.max(16, chartPoints.lastY - 10)} fontSize="11" fontWeight="700" fill="var(--ink)" textAnchor="end">
                     {fmt(totalDashboardToday)}
                   </text>
                 )}
@@ -1048,129 +1234,146 @@ export default function App() {
             </div>
           </div>
 
-          {/* Alerte Produits sous le seuil */}
-          <button
-            className="alert"
-            onClick={() => setCurrentTab('stock')}
-            style={{
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: 14,
-              borderRadius: 16,
-              background: 'var(--warnbg)',
-              color: 'var(--warn)',
-              border: '1px solid rgba(180, 83, 9, 0.25)',
-              textAlign: 'left',
-              width: '100%',
-              margin: '12px 0'
-            }}
-          >
-            <span style={{ fontSize: 24, flexShrink: 0 }}>⚠️</span>
-            <span className="grow">
-              <b style={{ display: 'block', fontSize: 14 }}>3 produits sous le seuil</b>
-              <span style={{ fontWeight: 400, fontSize: 12, opacity: 0.9 }}>
-                Sucre 1 kg, Huile végétale 1 L, Riz parfumé 5 kg · touchez pour réapprovisionner
+          {/* Alerte Produits sous le seuil (Affichée UNIQUEMENT si des produits sont effectivement sous le seuil) */}
+          {lowStockProducts.length > 0 && (
+            <button
+              className="alert"
+              onClick={() => setCurrentTab('stock')}
+              style={{
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: 14,
+                borderRadius: 16,
+                background: 'var(--warnbg)',
+                color: 'var(--warn)',
+                border: '1px solid rgba(180, 83, 9, 0.25)',
+                textAlign: 'left',
+                width: '100%',
+                margin: '12px 0'
+              }}
+            >
+              <span style={{ fontSize: 24, flexShrink: 0 }}>⚠️</span>
+              <span className="grow">
+                <b style={{ display: 'block', fontSize: 14 }}>
+                  {lowStockProducts.length} produit{lowStockProducts.length > 1 ? 's' : ''} sous le seuil d'alerte
+                </b>
+                <span style={{ fontWeight: 400, fontSize: 12, opacity: 0.9 }}>
+                  {lowStockProducts.slice(0, 3).map((p) => p.n).join(', ')}
+                  {lowStockProducts.length > 3 ? ` et ${lowStockProducts.length - 3} autre(s)` : ''} · touchez pour réapprovisionner
+                </span>
               </span>
-            </span>
-            <span style={{ fontSize: 18, opacity: 0.8 }}>›</span>
-          </button>
+              <span style={{ fontSize: 18, opacity: 0.8 }}>›</span>
+            </button>
+          )}
 
-          {/* Modes de paiement du jour (Design avec barres individuelles détaillées) */}
+          {/* Modes de paiement du jour (100% Dynamique) */}
           <div className="card">
             <div className="row">
               <h2>Modes de paiement du jour</h2>
             </div>
             <div style={{ marginTop: 10 }}>
-              {/* Espèces */}
-              <div style={{ padding: '8px 0' }}>
-                <div className="row" style={{ marginBottom: 6 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                    <i className="sw" style={{ background: '#054a29', width: 9, height: 9, borderRadius: '50%' }}></i>
-                    Espèces
-                  </span>
-                  <span>
-                    <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : '95 940'}</b>{' '}
-                    <small style={{ color: 'var(--mute)' }}>FCFA</small>{' '}
-                    <span style={{ color: 'var(--mute)', fontSize: 12, marginLeft: 6, fontWeight: 600 }}>52 %</span>
-                  </span>
-                </div>
-                <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
-                  <div style={{ width: '52%', height: '100%', background: '#047857', borderRadius: 99 }}></div>
-                </div>
-              </div>
+              {(() => {
+                const espAmt = paymentBreakdown['Espèces'] || 0;
+                const espPct = totalDashboardToday > 0 ? Math.round((espAmt / totalDashboardToday) * 100) : 0;
+                const mmAmt = (paymentBreakdown['Flooz'] || 0) + (paymentBreakdown['T-Money'] || 0);
+                const mmPct = totalDashboardToday > 0 ? Math.round((mmAmt / totalDashboardToday) * 100) : 0;
+                return (
+                  <>
+                    {/* Espèces */}
+                    <div style={{ padding: '8px 0' }}>
+                      <div className="row" style={{ marginBottom: 6 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                          <i className="sw" style={{ background: '#054a29', width: 9, height: 9, borderRadius: '50%' }}></i>
+                          Espèces
+                        </span>
+                        <span>
+                          <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : fmt(espAmt)}</b>{' '}
+                          <small style={{ color: 'var(--mute)' }}>FCFA</small>{' '}
+                          <span style={{ color: 'var(--mute)', fontSize: 12, marginLeft: 6, fontWeight: 600 }}>{espPct} %</span>
+                        </span>
+                      </div>
+                      <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
+                        <div style={{ width: `${espPct}%`, height: '100%', background: '#047857', borderRadius: 99, transition: 'width 0.3s' }}></div>
+                      </div>
+                    </div>
 
-              {/* Mobile Money */}
-              <div style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
-                <div className="row" style={{ marginBottom: 6 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                    <i className="sw" style={{ background: '#4ddc17', width: 9, height: 9, borderRadius: '50%' }}></i>
-                    Mobile Money
-                  </span>
-                  <span>
-                    <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : '88 560'}</b>{' '}
-                    <small style={{ color: 'var(--mute)' }}>FCFA</small>{' '}
-                    <span style={{ color: 'var(--mute)', fontSize: 12, marginLeft: 6, fontWeight: 600 }}>48 %</span>
-                  </span>
-                </div>
-                <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
-                  <div style={{ width: '48%', height: '100%', background: '#4ddc17', borderRadius: 99 }}></div>
-                </div>
-              </div>
+                    {/* Mobile Money */}
+                    <div style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+                      <div className="row" style={{ marginBottom: 6 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                          <i className="sw" style={{ background: '#4ddc17', width: 9, height: 9, borderRadius: '50%' }}></i>
+                          Mobile Money (Flooz & T-Money)
+                        </span>
+                        <span>
+                          <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : fmt(mmAmt)}</b>{' '}
+                          <small style={{ color: 'var(--mute)' }}>FCFA</small>{' '}
+                          <span style={{ color: 'var(--mute)', fontSize: 12, marginLeft: 6, fontWeight: 600 }}>{mmPct} %</span>
+                        </span>
+                      </div>
+                      <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
+                        <div style={{ width: `${mmPct}%`, height: '100%', background: '#4ddc17', borderRadius: 99, transition: 'width 0.3s' }}></div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
 
-          {/* Produits les plus vendus */}
+          {/* Produits les plus vendus (Dynamique) */}
           <div className="card">
             <div className="row">
               <h2>Produits les plus vendus</h2>
-              <button
-                onClick={() => setCurrentTab('stock')}
-                style={{
-                  color: '#34d399',
-                  fontWeight: 700,
-                  fontSize: 13,
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer'
-                }}
-              >
-                Voir tout
-              </button>
+              {topSoldProducts.length > 0 && (
+                <button
+                  onClick={() => setCurrentTab('stock')}
+                  style={{
+                    color: '#34d399',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Voir tout
+                </button>
+              )}
             </div>
-            <ul className="list">
-              <li>
-                <span className="av">S</span>
-                <div className="grow">
-                  <b>Sucre 1 kg</b>
-                  <span>42 vendus · reste 8</span>
-                </div>
-                <span className="tag bad" style={{ background: '#e11010', color: '#fff', padding: '3px 9px', borderRadius: 99, fontWeight: 700 }}>
-                  Stock bas
-                </span>
-              </li>
-              <li>
-                <span className="av">H</span>
-                <div className="grow">
-                  <b>Huile végétale 1 L</b>
-                  <span>31 vendus · reste 5</span>
-                </div>
-                <span className="tag bad" style={{ background: '#e11010', color: '#fff', padding: '3px 9px', borderRadius: 99, fontWeight: 700 }}>
-                  Stock bas
-                </span>
-              </li>
-              <li>
-                <span className="av">E</span>
-                <div className="grow">
-                  <b>Eau minérale 1,5 L</b>
-                  <span>27 vendus · reste 140</span>
-                </div>
-                <span className="tag ok" style={{ background: '#4ddc17', color: '#0a2e12', padding: '3px 9px', borderRadius: 99, fontWeight: 700 }}>
-                  OK
-                </span>
-              </li>
-            </ul>
+            {topSoldProducts.length === 0 ? (
+              <div style={{ padding: '1.25rem 0.5rem', textAlign: 'center', color: 'var(--mute)', fontSize: 13 }}>
+                <p style={{ margin: '0 0 4px', fontWeight: 600, color: 'var(--ink)' }}>Aucune vente enregistrée pour le moment</p>
+                <span style={{ fontSize: 12, opacity: 0.8 }}>Vos articles les plus demandés s'afficheront ici au fur et à mesure de vos encaissements.</span>
+              </div>
+            ) : (
+              <ul className="list">
+                {topSoldProducts.map((p, idx) => {
+                  const prodMatch = products.find((x) => x.n === p.name);
+                  const stockRemaining = prodMatch ? prodMatch.s : 0;
+                  const isLow = prodMatch ? prodMatch.s <= prodMatch.min : p.isLow;
+                  return (
+                    <li key={idx}>
+                      <span className="av">{(p.name || 'P').charAt(0).toUpperCase()}</span>
+                      <div className="grow">
+                        <b>{p.name}</b>
+                        <span>{p.count} vendu{p.count > 1 ? 's' : ''}{prodMatch ? ` · reste ${stockRemaining}` : ''}</span>
+                      </div>
+                      {isLow ? (
+                        <span className="tag bad" style={{ background: '#e11010', color: '#fff', padding: '3px 9px', borderRadius: 99, fontWeight: 700 }}>
+                          Stock bas
+                        </span>
+                      ) : (
+                        <span className="tag ok" style={{ background: '#4ddc17', color: '#0a2e12', padding: '3px 9px', borderRadius: 99, fontWeight: 700 }}>
+                          OK
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </main>
       )}
@@ -1217,31 +1420,59 @@ export default function App() {
               </button>
             </div>
 
-            <div className="product-grid">
-              {products
-                .filter((p) => p.n.toLowerCase().includes(search.toLowerCase()))
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    className="product-card-btn"
-                    onClick={() => handleAddToCart(p)}
-                    disabled={p.s <= 0}
-                  >
-                    <div className="prod-badge-circle">{p.n[0]}</div>
-                    <div className="prod-info">
-                      <b>{p.n}</b>
-                      <div className="prod-price">{fmt(p.p)} FCFA</div>
-                      <div className="prod-stock" style={{ color: p.s <= p.min ? 'var(--bad)' : 'var(--mute)' }}>
-                        {p.s <= 0
-                          ? 'Rupture'
-                          : currentPermissions.canViewStock
-                            ? `Stock : ${p.s}${cart[p.id] ? ` (${cart[p.id]})` : ''}`
-                            : cart[p.id] ? `Dans panier (${cart[p.id]})` : 'En rayon'}
+            {products.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--mute)' }}>
+                <Package size={48} style={{ opacity: 0.4, marginBottom: 12 }} />
+                <h3 style={{ margin: '0 0 6px', color: 'var(--ink)' }}>Votre inventaire est vide</h3>
+                <p style={{ margin: '0 auto 16px', maxWidth: 360, fontSize: 13, lineHeight: 1.5 }}>
+                  Pour commencer à enregistrer des encaissements, ajoutez d'abord vos premiers articles en rayon.
+                </p>
+                <button
+                  className="qb"
+                  onClick={() => {
+                    setCurrentTab('stock');
+                    setShowNewProd(true);
+                  }}
+                  style={{
+                    background: 'var(--pri)',
+                    color: '#fff',
+                    border: 'none',
+                    padding: '8px 18px',
+                    fontWeight: 700,
+                    borderRadius: 99,
+                    cursor: 'pointer'
+                  }}
+                >
+                  + Ajouter un produit
+                </button>
+              </div>
+            ) : (
+              <div className="product-grid">
+                {products
+                  .filter((p) => p.n.toLowerCase().includes(search.toLowerCase()))
+                  .map((p) => (
+                    <button
+                      key={p.id}
+                      className="product-card-btn"
+                      onClick={() => handleAddToCart(p)}
+                      disabled={p.s <= 0}
+                    >
+                      <div className="prod-badge-circle">{p.n[0]}</div>
+                      <div className="prod-info">
+                        <b>{p.n}</b>
+                        <div className="prod-price">{fmt(p.p)} FCFA</div>
+                        <div className="prod-stock" style={{ color: p.s <= p.min ? 'var(--bad)' : 'var(--mute)' }}>
+                          {p.s <= 0
+                            ? 'Rupture'
+                            : currentPermissions.canViewStock
+                              ? `Stock : ${p.s}${cart[p.id] ? ` (${cart[p.id]})` : ''}`
+                              : cart[p.id] ? `Dans panier (${cart[p.id]})` : 'En rayon'}
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
-            </div>
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
 
           {/* Panier & Checkout */}
@@ -1458,68 +1689,85 @@ export default function App() {
             )}
 
             {/* GRILLE D'INVENTAIRE */}
-            <div className="stock-full-grid">
-              {products.map((p) => {
-                const isLow = p.s <= p.min;
-                return (
-                  <div className="stock-card-item" key={p.id}>
-                    <div className="stock-item-header">
-                      <span className="av">{p.n[0]}</span>
-                      <div className="grow">
-                        <b>{p.n}</b>
-                        <span className="stock-price-tag">Vente : {fmt(p.p)} FCFA</span>
+            {products.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '3.5rem 1rem', color: 'var(--mute)' }}>
+                <Package size={52} style={{ opacity: 0.35, marginBottom: 12 }} />
+                <h3 style={{ margin: '0 0 8px', color: 'var(--ink)' }}>Aucun produit dans l'inventaire</h3>
+                <p style={{ margin: '0 auto 20px', maxWidth: 420, fontSize: 13, lineHeight: 1.5 }}>
+                  Votre boutique ne contient encore aucun article. Cliquez ci-dessous pour enregistrer vos premiers produits avec leur prix d'achat, prix de vente et quantité.
+                </p>
+                <button
+                  className="cta"
+                  onClick={() => setShowNewProd(true)}
+                  style={{ maxWidth: 280, margin: '0 auto' }}
+                >
+                  + Enregistrer mon premier produit
+                </button>
+              </div>
+            ) : (
+              <div className="stock-full-grid">
+                {products.map((p) => {
+                  const isLow = p.s <= p.min;
+                  return (
+                    <div className="stock-card-item" key={p.id}>
+                      <div className="stock-item-header">
+                        <span className="av">{p.n[0]}</span>
+                        <div className="grow">
+                          <b>{p.n}</b>
+                          <span className="stock-price-tag">Vente : {fmt(p.p)} FCFA</span>
+                        </div>
+                        <span className={`tag ${isLow ? 'bad' : 'ok'}`}>
+                          {p.s} en stock
+                        </span>
                       </div>
-                      <span className={`tag ${isLow ? 'bad' : 'ok'}`}>
-                        {p.s} en stock
-                      </span>
-                    </div>
 
-                    <div className="stock-item-body">
-                      {currentPermissions.canViewBuy && (
+                      <div className="stock-item-body">
+                        {currentPermissions.canViewBuy && (
+                          <div className="stock-meta-row">
+                            <span>Achat fournisseur :</span>
+                            <b>{fmt(p.buy)} FCFA</b>
+                          </div>
+                        )}
                         <div className="stock-meta-row">
-                          <span>Achat fournisseur :</span>
-                          <b>{fmt(p.buy)} FCFA</b>
+                          <span>Seuil d'alerte :</span>
+                          <span>{p.min} unités</span>
                         </div>
-                      )}
-                      <div className="stock-meta-row">
-                        <span>Seuil d'alerte :</span>
-                        <span>{p.min} unités</span>
-                      </div>
 
-                      <div className="bar" style={{ height: 8, margin: '10px 0 12px' }}>
-                        <i style={{ width: `${Math.min(100, (p.s / (p.min * 3)) * 100)}%`, background: isLow ? 'var(--bad)' : 'var(--blue)' }}></i>
-                      </div>
-
-                      {currentPermissions.canEditStock && (
-                        <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                          <input
-                            type="number"
-                            min="1"
-                            className="fld"
-                            style={{ width: '85px', padding: '8px 6px', textAlign: 'center', fontSize: 13 }}
-                            placeholder="Qté"
-                            value={restockQtyInputs[p.id] !== undefined ? restockQtyInputs[p.id] : ''}
-                            onChange={(e) => setRestockQtyInputs({ ...restockQtyInputs, [p.id]: e.target.value })}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                handleReceiveStock(p.id, restockQtyInputs[p.id]);
-                              }
-                            }}
-                          />
-                          <button
-                            className="qb"
-                            style={{ flex: 1, padding: '8px 10px', fontSize: 13, fontWeight: 700 }}
-                            onClick={() => handleReceiveStock(p.id, restockQtyInputs[p.id])}
-                          >
-                            + Réceptionner
-                          </button>
+                        <div className="bar" style={{ height: 8, margin: '10px 0 12px' }}>
+                          <i style={{ width: `${Math.min(100, (p.s / (p.min * 3)) * 100)}%`, background: isLow ? 'var(--bad)' : 'var(--blue)' }}></i>
                         </div>
-                      )}
+
+                        {currentPermissions.canEditStock && (
+                          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                            <input
+                              type="number"
+                              min="1"
+                              className="fld"
+                              style={{ width: '85px', padding: '8px 6px', textAlign: 'center', fontSize: 13 }}
+                              placeholder="Qté"
+                              value={restockQtyInputs[p.id] !== undefined ? restockQtyInputs[p.id] : ''}
+                              onChange={(e) => setRestockQtyInputs({ ...restockQtyInputs, [p.id]: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  handleReceiveStock(p.id, restockQtyInputs[p.id]);
+                                }
+                              }}
+                            />
+                            <button
+                              className="qb"
+                              style={{ flex: 1, padding: '8px 10px', fontSize: 13, fontWeight: 700 }}
+                              onClick={() => handleReceiveStock(p.id, restockQtyInputs[p.id])}
+                            >
+                              + Réceptionner
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </main>
       )}
@@ -1547,7 +1795,7 @@ export default function App() {
             <h2>Historique Complet des Ventes Récentes</h2>
             {newSales.length === 0 ? (
               <p style={{ color: 'var(--mute)', margin: '14px 0', fontSize: 13 }}>
-                Aucune vente récente enregistrée. Total initial de départ : <b>{fmt(initialBaseAmount)} FCFA</b>.
+                Aucune vente récente enregistrée. Les transactions apparaîtront ici dès que vous validerez vos encaissements.
               </p>
             ) : (
               <ul className="list">
@@ -1576,17 +1824,23 @@ export default function App() {
 
           <div className="card" style={{ marginTop: 14 }}>
             <h2>Clôtures de Caisse Archivées</h2>
-            <ul className="list">
-              {closedDays.map((c, idx) => (
-                <li key={idx}>
-                  <div className="grow">
-                    <b>Journée du {c.date}</b>
-                    <span>{c.n} ventes · clôturé par {c.by}</span>
-                  </div>
-                  <b>{fmt(c.tot)} FCFA</b>
-                </li>
-              ))}
-            </ul>
+            {closedDays.length === 0 ? (
+              <p style={{ color: 'var(--mute)', margin: '14px 0', fontSize: 13 }}>
+                Aucune clôture de caisse archivée pour le moment.
+              </p>
+            ) : (
+              <ul className="list">
+                {closedDays.map((c, idx) => (
+                  <li key={idx}>
+                    <div className="grow">
+                      <b>Journée du {c.date}</b>
+                      <span>{c.n} ventes · clôturé par {c.by}</span>
+                    </div>
+                    <b>{fmt(c.tot)} FCFA</b>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </main>
       )}
