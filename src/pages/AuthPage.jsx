@@ -299,54 +299,35 @@ export default function AuthPage({ onAuthSuccess }) {
   };
 
   // --- GOOGLE OAUTH ---
+  // Redirige l'utilisateur vers la page de connexion Google via Supabase Auth.
+  // La redirection se fait vers window.location.origin après authentification réussie.
   const handleGoogle = async () => {
     setError('');
     setLoading(true);
     try {
-      const { data, error: err } = await supabase.auth.signInWithOAuth({
+      const { error: err } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin }
+        options: {
+          redirectTo: window.location.origin,
+          queryParams: {
+            access_type: 'offline',
+            prompt: 'consent',
+          }
+        }
       });
 
       if (err) {
-        console.warn('Google OAuth Supabase :', err.message);
-        // Profil Google neuf : démarre avec 0 produit et 0 vente
-        const freshGoogleId = 'google-u-' + Math.random().toString(36).substring(2, 10);
-        const googleSession = {
-          user: {
-            id: freshGoogleId,
-            email: 'utilisateur.google@gmail.com',
-            user_metadata: {
-              full_name: 'Utilisateur Google',
-              company_name: 'Mon Entreprise'
-            }
-          },
-          access_token: 'google-token-' + freshGoogleId,
-          expires_at: Date.now() + 86400000
-        };
-        if (onAuthSuccess) {
-          onAuthSuccess(googleSession);
-        }
-        return;
+        console.error('Google OAuth erreur :', err.message);
+        setError(
+          'La connexion avec Google a échoué : ' + err.message +
+          '\nVérifiez que Google OAuth est activé dans votre Supabase.'
+        );
       }
+      // Si pas d'erreur : Supabase redirige automatiquement vers Google
+      // La page se recharge après le retour OAuth, pas besoin de gérer la session ici
     } catch (e) {
-      console.warn('Fallback Google :', e);
-      const freshGoogleId = 'google-u-' + Math.random().toString(36).substring(2, 10);
-      const googleSession = {
-        user: {
-          id: freshGoogleId,
-          email: 'utilisateur.google@gmail.com',
-          user_metadata: {
-            full_name: 'Utilisateur Google',
-            company_name: 'Mon Entreprise'
-          }
-        },
-        access_token: 'google-token-' + freshGoogleId,
-        expires_at: Date.now() + 86400000
-      };
-      if (onAuthSuccess) {
-        onAuthSuccess(googleSession);
-      }
+      console.error('Google OAuth exception :', e);
+      setError('Impossible de lancer la connexion Google. Vérifiez votre connexion internet.');
     } finally {
       setLoading(false);
     }
