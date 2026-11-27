@@ -52,7 +52,7 @@ export default function AuthPage({ onAuthSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [showDemoPrompt, setShowDemoPrompt] = useState(false);
+  const [showResetPrompt, setShowResetPrompt] = useState(false);
 
   // Synchronisation du thème dans le DOM et le localStorage
   useEffect(() => {
@@ -74,7 +74,7 @@ export default function AuthPage({ onAuthSuccess }) {
     setMode(newMode);
     setError('');
     setSuccessMsg('');
-    setShowDemoPrompt(false);
+    setShowResetPrompt(false);
     setPassword('');
     setConfirmPassword('');
   };
@@ -84,7 +84,7 @@ export default function AuthPage({ onAuthSuccess }) {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
-    setShowDemoPrompt(false);
+    setShowResetPrompt(false);
 
     const idVal = identifier.trim();
     if (!idVal) {
@@ -122,15 +122,16 @@ export default function AuthPage({ onAuthSuccess }) {
         if (err.message.includes('Email not confirmed') || err.message.includes('not confirmed')) {
           setRegisteredEmail(emailToUse);
           setError("Validation requise : Votre adresse e-mail n'a pas encore été confirmée. Veuillez ouvrir votre boîte e-mail et cliquer sur le lien de validation pour activer votre compte.");
-          setShowDemoPrompt(false);
+          setShowResetPrompt(false);
         } else if (err.message.includes('Invalid login credentials')) {
           setError('Identifiant ou mot de passe incorrect.');
-          setShowDemoPrompt(true);
+          setShowResetPrompt(true);
         } else if (err.message.includes('Too many requests')) {
           setError('Trop de tentatives. Veuillez patienter quelques minutes.');
+          setShowResetPrompt(false);
         } else {
           setError(err.message || 'Erreur lors de la connexion.');
-          setShowDemoPrompt(true);
+          setShowResetPrompt(true);
         }
         return;
       }
@@ -141,29 +142,9 @@ export default function AuthPage({ onAuthSuccess }) {
     } catch (exc) {
       console.error(exc);
       setError('Impossible de joindre le serveur. Vérifiez votre connexion.');
-      setShowDemoPrompt(true);
+      setShowResetPrompt(true);
     } finally {
       setLoading(false);
-    }
-  };
-
-  // Accès direct (nouveau compte vierge sans aucune fausse donnée)
-  const handleDemoAccess = () => {
-    const freshId = 'u-' + Math.random().toString(36).substring(2, 10);
-    const mockSession = {
-      user: {
-        id: freshId,
-        email: identifier.includes('@') ? identifier.toLowerCase() : 'utilisateur@stockpilot.tg',
-        user_metadata: {
-          full_name: fullName || 'Nouvel Utilisateur',
-          company_name: companyName || 'Ma Boutique'
-        }
-      },
-      access_token: 'demo-token-' + freshId,
-      expires_at: Date.now() + 86400000
-    };
-    if (onAuthSuccess) {
-      onAuthSuccess(mockSession);
     }
   };
 
@@ -451,11 +432,22 @@ export default function AuthPage({ onAuthSuccess }) {
               </div>
             )}
 
-            {showDemoPrompt && (
-              <div className="sp-demo-box">
-                <p>Compte non trouvé dans votre base ? Vous pouvez entrer directement en mode démonstration :</p>
-                <button type="button" className="sp-demo-btn" onClick={handleDemoAccess}>
-                  Accéder directement à l'application (Mode Démo) →
+            {showResetPrompt && (
+              <div className="sp-recovery-box">
+                <p>
+                  Identifiant introuvable ou mot de passe incorrect.<br />
+                  <b>Vous pouvez réinitialiser votre mot de passe par e-mail en toute sécurité.</b>
+                </p>
+                <button
+                  type="button"
+                  className="sp-recovery-btn"
+                  onClick={() => switchMode('reset')}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect width="20" height="16" x="2" y="4" rx="3"/>
+                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+                  </svg>
+                  <span>Réinitialiser mon mot de passe par e-mail →</span>
                 </button>
               </div>
             )}

@@ -480,36 +480,48 @@
   border: 1px solid #86efac;
 }
 
-/* ── BOÎTE D'ACCÈS MODE DÉMO (SI COMPTE NON TROUVÉ) ── */
-.sp-demo-box {
-  background-color: #fefce8;
-  border: 1.5px dashed #facc15;
+/* ── BOÎTE DE RÉCUPÉRATION / RÉINITIALISATION PAR E-MAIL (SI ACCÈS PERDUS) ── */
+.sp-recovery-box {
+  background-color: rgba(5, 150, 105, 0.06);
+  border: 1.5px solid rgba(5, 150, 105, 0.25);
   border-radius: 14px;
-  padding: 0.75rem 0.9rem;
-  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.1rem;
   text-align: center;
-  font-size: 0.82rem;
-  color: #854d0e;
-}
-
-.sp-demo-box p {
-  margin: 0 0 0.5rem;
-}
-
-.sp-demo-btn {
-  background-color: #eab308;
+  font-size: 0.84rem;
   color: #111827;
+}
+
+.sp-dark-mode .sp-recovery-box {
+  background-color: rgba(5, 150, 105, 0.12);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: #e5e7eb;
+}
+
+.sp-recovery-box p {
+  margin: 0 0 0.6rem;
+  line-height: 1.45;
+}
+
+.sp-recovery-btn {
+  background: linear-gradient(135deg, #054a29, #097341);
+  color: #ffffff;
   border: none;
   border-radius: 99px;
-  padding: 0.5rem 1rem;
+  padding: 0.55rem 1.15rem;
   font-weight: 700;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   cursor: pointer;
-  transition: filter 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  box-shadow: 0 4px 12px rgba(5, 74, 41, 0.2);
+  transition: transform 0.15s ease, filter 0.15s ease;
 }
 
-.sp-demo-btn:hover {
-  filter: brightness(0.95);
+.sp-recovery-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
 }
 
 /* ── ÉCRAN D'ACTIVATION / CONFIRMATION DU COMPTE ── */
