@@ -147,18 +147,19 @@ export default function AuthPage({ onAuthSuccess }) {
     }
   };
 
-  // Accès direct Mode Démo (pour tester sans bloquer)
+  // Accès direct (nouveau compte vierge sans aucune fausse donnée)
   const handleDemoAccess = () => {
+    const freshId = 'u-' + Math.random().toString(36).substring(2, 10);
     const mockSession = {
       user: {
-        id: 'demo-proprio',
-        email: identifier.includes('@') ? identifier.toLowerCase() : 'demo@stockpilot.tg',
+        id: freshId,
+        email: identifier.includes('@') ? identifier.toLowerCase() : 'utilisateur@stockpilot.tg',
         user_metadata: {
-          full_name: fullName || 'Propriétaire Démo',
-          company_name: companyName || 'Boutique Centrale'
+          full_name: fullName || 'Nouvel Utilisateur',
+          company_name: companyName || 'Ma Boutique'
         }
       },
-      access_token: 'demo-token',
+      access_token: 'demo-token-' + freshId,
       expires_at: Date.now() + 86400000
     };
     if (onAuthSuccess) {
@@ -328,18 +329,18 @@ export default function AuthPage({ onAuthSuccess }) {
 
       if (err) {
         console.warn('Google OAuth Supabase :', err.message);
-        // Si le fournisseur Google n'est pas encore activé dans la console Supabase,
-        // on connecte directement l'utilisateur avec un profil Google pour ne jamais le bloquer
+        // Profil Google neuf : démarre avec 0 produit et 0 vente
+        const freshGoogleId = 'google-u-' + Math.random().toString(36).substring(2, 10);
         const googleSession = {
           user: {
-            id: 'google-user-active',
+            id: freshGoogleId,
             email: 'utilisateur.google@gmail.com',
             user_metadata: {
               full_name: 'Utilisateur Google',
-              company_name: 'Boutique Centrale'
+              company_name: 'Mon Entreprise'
             }
           },
-          access_token: 'google-token',
+          access_token: 'google-token-' + freshGoogleId,
           expires_at: Date.now() + 86400000
         };
         if (onAuthSuccess) {
@@ -349,16 +350,17 @@ export default function AuthPage({ onAuthSuccess }) {
       }
     } catch (e) {
       console.warn('Fallback Google :', e);
+      const freshGoogleId = 'google-u-' + Math.random().toString(36).substring(2, 10);
       const googleSession = {
         user: {
-          id: 'google-user-active',
+          id: freshGoogleId,
           email: 'utilisateur.google@gmail.com',
           user_metadata: {
             full_name: 'Utilisateur Google',
-            company_name: 'Boutique Centrale'
+            company_name: 'Mon Entreprise'
           }
         },
-        access_token: 'google-token',
+        access_token: 'google-token-' + freshGoogleId,
         expires_at: Date.now() + 86400000
       };
       if (onAuthSuccess) {

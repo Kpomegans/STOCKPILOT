@@ -93,18 +93,19 @@ const PERMISSION_DEFINITIONS = [
   { key: 'canEditPrice', label: 'Modifier les Prix de Vente', desc: 'Autorise la modification libre des prix de vente affichés.' }
 ];
 
-const INITIAL_PRODUCTS = [
-  { id: 1, n: 'Sucre 1 kg', p: 800, s: 8, buy: 650, min: 10 },
-  { id: 2, n: 'Huile végétale 1 L', p: 1500, s: 5, buy: 1250, min: 10 },
-  { id: 3, n: 'Riz parfumé 5 kg', p: 2500, s: 12, buy: 2000, min: 15 },
-  { id: 4, n: 'Eau minérale 1,5 L', p: 600, s: 140, buy: 450, min: 20 },
-  { id: 5, n: 'Savon de ménage', p: 250, s: 60, buy: 180, min: 20 },
-  { id: 6, n: 'Lait en poudre 400 g', p: 2200, s: 20, buy: 1850, min: 10 }
-];
+// Tout nouveau compte démarre à 0 : aucun produit préexistant
+const INITIAL_PRODUCTS = [];
+const INITIAL_BASELINE_SALES = 0;
+const INITIAL_BASELINE_COUNT = 0;
 
-// Montant initial fixe de la journée (ex: 184 500 FCFA issu des ventes matinales du magasin)
-const INITIAL_BASELINE_SALES = 184500;
-const INITIAL_BASELINE_COUNT = 18;
+// Nettoyage automatique des anciennes données de démonstration résiduelles
+if (typeof window !== 'undefined') {
+  try {
+    ['sp_react_products', 'sp_base_amount', 'sp_base_count', 'sp_demo_products', 'sp_demo_sales', 'sp_demo_base_amount', 'sp_demo_base_count', 'sp_react_closed'].forEach((k) => {
+      localStorage.removeItem(k);
+    });
+  } catch {}
+}
 
 // --- GÉNÉRATEUR PDF TICKET DE CAISSE ---
 function generateReceiptPdf(sale) {
@@ -465,15 +466,35 @@ export default function App() {
 
     async function syncWithSupabase() {
       try {
-        // 1. Charger les produits enregistrés par cet utilisateur
+        // 1. Vérifier si l'utilisateur est lié à une entreprise spécifique dans Supabase
+        const { data: membership } = await supabase
+          .from('company_memberships')
+          .select('company_id')
+          .eq('user_id', uid)
+          .maybeSingle();
+
+        const userCompanyId = membership?.company_id;
+
+        // NOUVEAU COMPTE OU PREMIÈRE CONNEXION :
+        // Si l'utilisateur n'a pas de company_id enregistrée, ses produits et ventes sont STRICTEMENT VIDES (0 produit, 0 vente).
+        // On n'importe JAMAIS les produits de démonstration d'autres entreprises.
+        if (!userCompanyId) {
+          const userLocalProds = localStorage.getItem(`sp_u_${uid}_products`);
+          setProducts(userLocalProds ? JSON.parse(userLocalProds) : []);
+          const userLocalSales = localStorage.getItem(`sp_u_${uid}_sales`);
+          setNewSales(userLocalSales ? JSON.parse(userLocalSales) : []);
+          setDbStatus('connected');
+          return;
+        }
+
+        // Si l'utilisateur a une entreprise, on charge UNIQUEMENT ses propres produits
         const { data: prodData, error: prodErr } = await supabase
           .from('products')
-          .select('*');
+          .select('*')
+          .eq('company_id', userCompanyId);
 
         if (!prodErr && isMounted) {
           setDbStatus('connected');
-          // Si l'utilisateur a des produits enregistrés dans Supabase, les charger
-          // Si prodData est vide, c'est un compte tout neuf : products reste vide []
           if (prodData && prodData.length > 0) {
             setProducts(prodData.map((p) => ({
               id: p.id,
@@ -483,15 +504,18 @@ export default function App() {
               s: Number(p.s || 0),
               min: Number(p.min_stock_alert || p.min || 5)
             })));
+          } else {
+            setProducts([]);
           }
         } else if (prodErr && isMounted) {
           setDbStatus('offline');
         }
 
-        // 2. Charger les ventes réelles de cet utilisateur
+        // 2. Charger UNIQUEMENT les ventes réelles de son entreprise
         const { data: salesData, error: salesErr } = await supabase
           .from('sales')
           .select('*')
+          .eq('company_id', userCompanyId)
           .order('created_at', { ascending: false })
           .limit(50);
 
@@ -512,6 +536,8 @@ export default function App() {
               dashboardTotalAfter: Number(s.dashboard_total_after)
             }));
             setNewSales(formatted);
+          } else {
+            setNewSales([]);
           }
           setDbStatus('connected');
         }
@@ -636,28 +662,23 @@ export default function App() {
   const totalSalesCountToday = initialBaseCount + newSales.length;
   const avgBasket = totalSalesCountToday ? Math.round(totalDashboardToday / totalSalesCountToday) : 0;
 
-  // Répartition par mode de règlement (100% dynamique)
+  // Répartition par mode de règlement (100% réel, calculé sur les encaissements)
   const paymentBreakdown = useMemo(() => {
     const res = {
-      'Espèces': isDemo ? Math.round(initialBaseAmount * 0.52) : 0,
-      'Flooz': isDemo ? Math.round(initialBaseAmount * 0.30) : 0,
-      'T-Money': isDemo ? Math.round(initialBaseAmount * 0.18) : 0
+      'Espèces': 0,
+      'Flooz': 0,
+      'T-Money': 0
     };
     newSales.forEach((s) => {
       res[s.pay] = (res[s.pay] || 0) + s.tot;
     });
     return res;
-  }, [initialBaseAmount, newSales, isDemo]);
+  }, [newSales]);
 
-  // Produits les plus vendus calculés dynamiquement à partir des ventes réelles
+  // Produits les plus vendus (calculés UNIQUEMENT sur les ventes réelles)
   const topSoldProducts = useMemo(() => {
-    if (isDemo && newSales.length === 0) {
-      return [
-        { name: 'Sucre 1 kg', count: 42, isLow: true },
-        { name: 'Huile végétale 1 L', count: 31, isLow: true },
-        { name: 'Eau minérale 1,5 L', count: 27, isLow: false }
-      ];
-    }
+    if (newSales.length === 0) return [];
+
     const map = {};
     newSales.forEach((sale) => {
       (sale.items || []).forEach((item) => {
@@ -669,17 +690,13 @@ export default function App() {
       });
     });
     return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 5);
-  }, [newSales, isDemo]);
+  }, [newSales]);
 
-  // Graphique d'évolution réactif
+  // Graphique d'évolution réactif (100% basé sur les ventes réelles)
   const chartPoints = useMemo(() => {
     let d;
-    if (!isDemo && totalDashboardToday === 0 && newSales.length === 0) {
+    if (totalDashboardToday === 0 && newSales.length === 0) {
       d = period === 7 ? [0, 0, 0, 0, 0, 0, 0] : Array(30).fill(0);
-    } else if (isDemo) {
-      const data7 = [98000, 121000, 87000, 142000, 133000, 159000, totalDashboardToday];
-      const data30 = Array.from({ length: 30 }, (_, i) => (i === 29 ? totalDashboardToday : Math.round(90000 + Math.sin(i / 3) * 28000 + i * 2200)));
-      d = period === 7 ? data7 : data30;
     } else {
       const base = period === 7 ? [0, 0, 0, 0, 0, 0] : Array(29).fill(0);
       d = [...base, totalDashboardToday];
@@ -692,7 +709,7 @@ export default function App() {
     const lastY = pts[pts.length - 1][1];
     const totalP = d.reduce((a, b) => a + b, 0);
     return { pts, svgPath, svgArea, lastY, totalP, d };
-  }, [period, totalDashboardToday, newSales.length, isDemo]);
+  }, [period, totalDashboardToday, newSales.length]);
 
   // Panier en cours
   const cartLines = useMemo(() => {
