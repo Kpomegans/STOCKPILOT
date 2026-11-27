@@ -40,7 +40,8 @@ import {
   ChevronDown,
   ArrowRightLeft,
   Database,
-  LogOut
+  LogOut,
+  RotateCcw
 } from 'lucide-react';
 import './App.css';
 import { supabase } from './lib/supabase';
@@ -250,64 +251,51 @@ export default function App() {
   const [newPinInput, setNewPinInput] = useState('');
   const [changePinError, setChangePinError] = useState('');
 
-  // --- GESTION DE L'UTILISATEUR ET ISOLATION DES DONNÉES ---
+  // --- GESTION DE L'UTILISATEUR ET ISOLATION STRICTE DES DONNÉES ---
   const currentUser = supabaseSession?.user;
   const currentUserId = currentUser?.id || 'guest';
-  const isDemo = currentUserId === 'demo-proprio';
-  const userCompany = currentUser?.user_metadata?.company_name || (isDemo ? 'Boutique Centrale' : 'Mon Entreprise');
+  const userCompany = currentUser?.user_metadata?.company_name || 'Ma Boutique';
 
-  // 1. MONTANT INITIAL DU DASHBOARD (0 FCFA pour tout compte réel)
-  const [initialBaseAmount, setInitialBaseAmount] = useState(() => {
-    if (!isDemo) return 0;
-    const saved = localStorage.getItem('sp_demo_base_amount');
-    return saved !== null ? Number(saved) : INITIAL_BASELINE_SALES;
-  });
+  // TOUT COMPTE COMMENCE STRICTEMENT À ZÉRO (0 FCFA, 0 VENTE, 0 PRODUIT)
+  const [initialBaseAmount, setInitialBaseAmount] = useState(0);
+  const [initialBaseCount, setInitialBaseCount] = useState(0);
 
-  const [initialBaseCount, setInitialBaseCount] = useState(() => {
-    if (!isDemo) return 0;
-    const saved = localStorage.getItem('sp_demo_base_count');
-    return saved !== null ? Number(saved) : INITIAL_BASELINE_COUNT;
-  });
-
-  // 2. LISTE DES PRODUITS (0 au départ pour un nouveau compte réel)
+  // 2. LISTE DES PRODUITS (0 au départ tant que le client n'a pas enregistré/réceptionné d'articles)
   const [products, setProducts] = useState(() => {
-    if (!isDemo) {
+    try {
       const saved = localStorage.getItem(`sp_u_${currentUserId}_products`);
-      return saved ? JSON.parse(saved) : [];
-    }
-    const saved = localStorage.getItem('sp_demo_products');
-    return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // Filtre de sécurité : élimine tout faux produit démo résiduel
+        return Array.isArray(parsed) ? parsed.filter(p => p.n !== 'Sucre 1 kg' && p.n !== 'Huile végétale 1 L') : [];
+      }
+    } catch {}
+    return [];
   });
 
-  // 3. NOUVELLES VENTES RÉALISÉES (0 au départ pour un nouveau compte réel)
+  // 3. NOUVELLES VENTES RÉALISÉES (0 au départ)
   const [newSales, setNewSales] = useState(() => {
-    const key = isDemo ? 'sp_demo_sales' : `sp_u_${currentUserId}_sales`;
-    const saved = localStorage.getItem(key);
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem(`sp_u_${currentUserId}_sales`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {}
+    return [];
   });
 
   const [clients, setClients] = useState(() => {
-    if (!isDemo) {
+    try {
       const saved = localStorage.getItem(`sp_u_${currentUserId}_clients`);
       return saved ? JSON.parse(saved) : [{ n: 'Client de passage', tel: '' }];
-    }
-    const saved = localStorage.getItem('sp_demo_clients');
-    return saved ? JSON.parse(saved) : [
-      { n: 'Client de passage', tel: '' },
-      { n: 'Mme Amavi', tel: '90 12 34 56' },
-      { n: 'Ets Kokou', tel: '91 22 33 44' }
-    ];
+    } catch {}
+    return [{ n: 'Client de passage', tel: '' }];
   });
 
   const [closedDays, setClosedDays] = useState(() => {
-    if (!isDemo) {
+    try {
       const saved = localStorage.getItem(`sp_u_${currentUserId}_closed`);
       return saved ? JSON.parse(saved) : [];
-    }
-    const saved = localStorage.getItem('sp_demo_closed');
-    return saved ? JSON.parse(saved) : [
-      { date: '11/11/2026', tot: 159000, n: 16, by: 'Propriétaire' }
-    ];
+    } catch {}
+    return [];
   });
 
   // Panier & Vente
@@ -337,24 +325,19 @@ export default function App() {
 
   // --- BOUTIQUES & MULTI-MAGASINS ---
   const [shops, setShops] = useState(() => {
-    if (!isDemo) {
+    try {
       const saved = localStorage.getItem(`sp_u_${currentUserId}_shops`);
       return saved ? JSON.parse(saved) : [{ co: userCompany, st: ['Magasin principal'] }];
-    }
-    const saved = localStorage.getItem('sp_demo_shops');
-    return saved ? JSON.parse(saved) : [
-      { co: 'Boutique Centrale', st: ['Magasin principal', 'Dépôt Lomé'] },
-      { co: 'Épicerie Mawuli', st: ['Magasin Kara', 'Magasin Atakpamé'] }
-    ];
+    } catch {}
+    return [{ co: userCompany, st: ['Magasin principal'] }];
   });
 
   const [currentShop, setCurrentShop] = useState(() => {
-    if (!isDemo) {
+    try {
       const saved = localStorage.getItem(`sp_u_${currentUserId}_current_shop`);
       return saved ? JSON.parse(saved) : { co: userCompany, st: 'Magasin principal' };
-    }
-    const saved = localStorage.getItem('sp_demo_current_shop');
-    return saved ? JSON.parse(saved) : { co: 'Boutique Centrale', st: 'Magasin principal' };
+    } catch {}
+    return { co: userCompany, st: 'Magasin principal' };
   });
 
   const [showShopModal, setShowShopModal] = useState(false);
@@ -369,84 +352,91 @@ export default function App() {
   const [modalRestockProduct, setModalRestockProduct] = useState(1);
   const [modalRestockQty, setModalRestockQty] = useState('');
 
+  // Fonction de remise à zéro totale de l'espace de travail
+  const handleResetAllData = () => {
+    if (window.confirm("Voulez-vous réinitialiser toutes les données de cette boutique à zéro (0 FCFA, 0 article) ?")) {
+      try {
+        localStorage.clear();
+      } catch {}
+      setProducts([]);
+      setNewSales([]);
+      setInitialBaseAmount(0);
+      setInitialBaseCount(0);
+      setClients([{ n: 'Client de passage', tel: '' }]);
+      setClosedDays([]);
+      showToast("Toutes les données ont été réinitialisées à zéro ✓");
+    }
+  };
+
   // Synchronisation des états locaux lors de la connexion ou changement de session
   useEffect(() => {
     if (!supabaseSession) return;
     const uid = supabaseSession.user?.id || 'guest';
-    const isDemoUser = uid === 'demo-proprio';
-    const compName = supabaseSession.user?.user_metadata?.company_name || (isDemoUser ? 'Boutique Centrale' : 'Mon Entreprise');
+    const compName = supabaseSession.user?.user_metadata?.company_name || 'Ma Boutique';
 
-    if (isDemoUser) {
-      const p = localStorage.getItem('sp_demo_products');
-      setProducts(p ? JSON.parse(p) : INITIAL_PRODUCTS);
-      const s = localStorage.getItem('sp_demo_sales');
-      setNewSales(s ? JSON.parse(s) : []);
-      const ba = localStorage.getItem('sp_demo_base_amount');
-      setInitialBaseAmount(ba !== null ? Number(ba) : INITIAL_BASELINE_SALES);
-      const bc = localStorage.getItem('sp_demo_base_count');
-      setInitialBaseCount(bc !== null ? Number(bc) : INITIAL_BASELINE_COUNT);
-      const cl = localStorage.getItem('sp_demo_clients');
-      setClients(cl ? JSON.parse(cl) : [{ n: 'Client de passage', tel: '' }, { n: 'Mme Amavi', tel: '90 12 34 56' }]);
-      const sh = localStorage.getItem('sp_demo_shops');
-      setShops(sh ? JSON.parse(sh) : [{ co: 'Boutique Centrale', st: ['Magasin principal', 'Dépôt Lomé'] }]);
-      const csh = localStorage.getItem('sp_demo_current_shop');
-      setCurrentShop(csh ? JSON.parse(csh) : { co: 'Boutique Centrale', st: 'Magasin principal' });
+    // Nettoyage immédiat de tout vestige de fausses données (184 500 FCFA, etc.)
+    setInitialBaseAmount(0);
+    setInitialBaseCount(0);
+
+    const savedProds = localStorage.getItem(`sp_u_${uid}_products`);
+    if (savedProds) {
+      try {
+        const parsed = JSON.parse(savedProds);
+        setProducts(Array.isArray(parsed) ? parsed.filter(p => p.n !== 'Sucre 1 kg' && p.n !== 'Huile végétale 1 L') : []);
+      } catch {
+        setProducts([]);
+      }
     } else {
-      // COMPTE RÉEL TOUT NEUF : AUCUNE DONNÉE PRÉEXISTANTE
-      const p = localStorage.getItem(`sp_u_${uid}_products`);
-      setProducts(p ? JSON.parse(p) : []);
-      const s = localStorage.getItem(`sp_u_${uid}_sales`);
-      setNewSales(s ? JSON.parse(s) : []);
-      setInitialBaseAmount(0);
-      setInitialBaseCount(0);
-      const cl = localStorage.getItem(`sp_u_${uid}_clients`);
-      setClients(cl ? JSON.parse(cl) : [{ n: 'Client de passage', tel: '' }]);
-      const sh = localStorage.getItem(`sp_u_${uid}_shops`);
-      setShops(sh ? JSON.parse(sh) : [{ co: compName, st: ['Magasin principal'] }]);
-      const csh = localStorage.getItem(`sp_u_${uid}_current_shop`);
-      setCurrentShop(csh ? JSON.parse(csh) : { co: compName, st: 'Magasin principal' });
-      const cd = localStorage.getItem(`sp_u_${uid}_closed`);
-      setClosedDays(cd ? JSON.parse(cd) : []);
-      setNewShopCompany(compName);
+      setProducts([]);
     }
+
+    const savedSales = localStorage.getItem(`sp_u_${uid}_sales`);
+    setNewSales(savedSales ? JSON.parse(savedSales) : []);
+
+    const savedClients = localStorage.getItem(`sp_u_${uid}_clients`);
+    setClients(savedClients ? JSON.parse(savedClients) : [{ n: 'Client de passage', tel: '' }]);
+
+    const savedShops = localStorage.getItem(`sp_u_${uid}_shops`);
+    setShops(savedShops ? JSON.parse(savedShops) : [{ co: compName, st: ['Magasin principal'] }]);
+
+    const savedCurShop = localStorage.getItem(`sp_u_${uid}_current_shop`);
+    setCurrentShop(savedCurShop ? JSON.parse(savedCurShop) : { co: compName, st: 'Magasin principal' });
+
+    const cd = localStorage.getItem(`sp_u_${uid}_closed`);
+    setClosedDays(cd ? JSON.parse(cd) : []);
+    setNewShopCompany(compName);
   }, [supabaseSession]);
 
   // Sauvegardes persistantes strictement isolées par utilisateur
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'shops', JSON.stringify(shops));
-  }, [shops, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_shops`, JSON.stringify(shops));
+  }, [shops, currentUserId, supabaseSession]);
 
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'current_shop', JSON.stringify(currentShop));
-  }, [currentShop, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_current_shop`, JSON.stringify(currentShop));
+  }, [currentShop, currentUserId, supabaseSession]);
 
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'products', JSON.stringify(products));
-  }, [products, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_products`, JSON.stringify(products));
+  }, [products, currentUserId, supabaseSession]);
 
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'sales', JSON.stringify(newSales));
-  }, [newSales, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_sales`, JSON.stringify(newSales));
+  }, [newSales, currentUserId, supabaseSession]);
 
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'clients', JSON.stringify(clients));
-  }, [clients, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_clients`, JSON.stringify(clients));
+  }, [clients, currentUserId, supabaseSession]);
 
   useEffect(() => {
     if (!supabaseSession) return;
-    const pfx = isDemo ? 'sp_demo_' : `sp_u_${currentUserId}_`;
-    localStorage.setItem(pfx + 'closed', JSON.stringify(closedDays));
-  }, [closedDays, isDemo, currentUserId, supabaseSession]);
+    localStorage.setItem(`sp_u_${currentUserId}_closed`, JSON.stringify(closedDays));
+  }, [closedDays, currentUserId, supabaseSession]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1003,6 +993,16 @@ export default function App() {
             <button className="ib" onClick={() => showToast('Aucune nouvelle notification')} aria-label="Notifications">
               <Bell size={18} />
               <span className="dot"></span>
+            </button>
+            {/* Bouton de remise à zéro totale */}
+            <button
+              className="ib"
+              onClick={handleResetAllData}
+              aria-label="Réinitialiser toutes les données"
+              title="Remettre tout à zéro (0 FCFA, 0 vente, 0 produit)"
+              style={{ color: '#eab308' }}
+            >
+              <RotateCcw size={18} />
             </button>
             {/* Bouton de déconnexion */}
             <button
@@ -2085,6 +2085,36 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {/* CARTE REMISE À ZÉRO COMPLÈTE */}
+          <div className="card" style={{ marginTop: 14, border: '1.5px solid rgba(239, 68, 68, 0.3)', background: 'rgba(239, 68, 68, 0.04)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#dc2626', fontWeight: 700, fontSize: 16 }}>
+              <RotateCcw size={20} />
+              <span>Remise à Zéro Totale de la Boutique</span>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--mute)', margin: '8px 0 14px', lineHeight: 1.5 }}>
+              Cette action remet instantanément tout le tableau de bord à <b>0 FCFA</b>, efface tout historique résiduel et vide l'inventaire. Aucun produit ne sera affiché tant que vous n'aurez pas réceptionné de nouveaux articles.
+            </p>
+            <button
+              onClick={handleResetAllData}
+              style={{
+                background: '#dc2626',
+                color: '#fff',
+                border: 'none',
+                padding: '12px 20px',
+                borderRadius: 12,
+                fontWeight: 700,
+                fontSize: 14,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8
+              }}
+            >
+              <RotateCcw size={16} />
+              <span>Réinitialiser toutes les données à 0</span>
+            </button>
+          </div>
         </main>
       )}
 
