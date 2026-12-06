@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import './AuthPage.css';
 
 /**
@@ -59,6 +60,15 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showResetPrompt, setShowResetPrompt] = useState(false);
+
+  const {
+    canNativeInstall,
+    isInstalled: isPwaInstalled,
+    isIos,
+    showIosGuide,
+    showManualGuide,
+    triggerInstall
+  } = usePwaInstall();
 
   // Synchronisation du thème dans le DOM et le localStorage
   useEffect(() => {
@@ -618,6 +628,36 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
             <footer className="sp-security-footer">
               Connexion sécurisée · Les données de chaque entreprise sont isolées.
             </footer>
+
+            {!isPwaInstalled && (
+              <div style={{ marginTop: '0.9rem', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="sp-link-action"
+                  style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={triggerInstall}
+                >
+                  <span>📱</span>
+                  <span>
+                    {canNativeInstall
+                      ? "Installer l'application sur ce téléphone"
+                      : isIos
+                        ? "Installer sur iPhone (sans App Store)"
+                        : "Installer l'application mobile (PWA)"}
+                  </span>
+                </button>
+                {showIosGuide && (
+                  <p style={{ fontSize: '0.78rem', color: '#475569', marginTop: 6, lineHeight: 1.4 }}>
+                    Dans Safari : appuyez sur <b>Partager ↑</b> puis <b>« Sur l'écran d'accueil »</b>.
+                  </p>
+                )}
+                {showManualGuide && (
+                  <p style={{ fontSize: '0.78rem', color: '#475569', marginTop: 6, lineHeight: 1.4 }}>
+                    Dans Chrome : menu <b>⋮</b> → <b>« Installer l'application »</b> / <b>« Ajouter à l'écran d'accueil »</b>.
+                  </p>
+                )}
+              </div>
+            )}
           </form>
         )}
 

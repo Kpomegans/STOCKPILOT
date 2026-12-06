@@ -41,11 +41,13 @@ import {
   ArrowRightLeft,
   Database,
   LogOut,
-  RotateCcw
+  RotateCcw,
+  Smartphone
 } from 'lucide-react';
 import './App.css';
 import { supabase } from './lib/supabase';
 import AuthPage from './pages/AuthPage';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import './pages/AuthPage.css';
 
 // --- UTILITAIRES DE FORMATAGE ---
@@ -222,6 +224,15 @@ export default function App() {
     await supabase.auth.signOut();
     // onAuthStateChange mettra supabaseSession à null automatiquement
   };
+
+  const {
+    canNativeInstall,
+    isInstalled: isPwaInstalled,
+    isIos,
+    showIosGuide,
+    showManualGuide,
+    triggerInstall
+  } = usePwaInstall();
 
   const [theme, setTheme] = useState(() => localStorage.getItem('sp_theme') || 'light');
   const [hideAmounts, setHideAmounts] = useState(false);
@@ -2104,6 +2115,60 @@ export default function App() {
                 <KeyRound size={16} />
                 <span>Déverrouiller Administrateur avec le Code PIN</span>
               </button>
+            </div>
+          )}
+
+          {/* CARTE INSTALLATION APPLICATION MOBILE (PWA SANS STORE) */}
+          {!isPwaInstalled && (
+            <div className="card" style={{ marginTop: 14, border: '1.5px solid rgba(5, 150, 105, 0.35)', background: 'rgba(5, 150, 105, 0.05)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#059669', fontWeight: 700, fontSize: 16 }}>
+                <Smartphone size={20} />
+                <span>Installer StockPilot sur Mobile (Android / iPhone)</span>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--mute)', margin: '8px 0 14px', lineHeight: 1.5 }}>
+                Installez StockPilot directement sur l'écran d'accueil de votre téléphone en mode plein écran, sans passer par le Play Store ni l'App Store.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await triggerInstall();
+                  if (res === 'accepted') {
+                    showToast('StockPilot installé sur votre appareil ✓');
+                  }
+                }}
+                style={{
+                  background: '#059669',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '12px 20px',
+                  borderRadius: 12,
+                  fontWeight: 700,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8
+                }}
+              >
+                <Download size={16} />
+                <span>
+                  {canNativeInstall
+                    ? "Installer l'application maintenant"
+                    : isIos
+                      ? "Installer sur iPhone / iPad"
+                      : "Installer sur Android / Ordinateur"}
+                </span>
+              </button>
+              {showIosGuide && (
+                <p style={{ fontSize: 13, color: 'var(--ink)', marginTop: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--line)' }}>
+                  Sur Safari (iPhone/iPad) : appuyez sur l'icône <b>Partager ↑</b> en bas de l'écran, puis choisissez <b>« Sur l'écran d'accueil »</b>.
+                </p>
+              )}
+              {showManualGuide && (
+                <p style={{ fontSize: 13, color: 'var(--ink)', marginTop: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--line)' }}>
+                  Dans Chrome / Edge : ouvrez le menu <b>⋮</b> en haut à droite puis sélectionnez <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>.
+                </p>
+              )}
             </div>
           )}
 

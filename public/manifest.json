@@ -1,21 +1,40 @@
 {
-  "name": "StockPilot - Gestion Commerciale & Stocks",
+  "id": "/",
+  "name": "StockPilot — Stock, ventes et facturation",
   "short_name": "StockPilot",
   "description": "SaaS professionnel de gestion de stock, ventes, achats et facturation pour le Togo et l'Afrique francophone en FCFA.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#EEF2FC",
-  "theme_color": "#1717F5",
+  "orientation": "portrait-primary",
+  "background_color": "#eef2f6",
+  "theme_color": "#054a29",
+  "lang": "fr",
+  "categories": ["business", "finance", "productivity"],
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
