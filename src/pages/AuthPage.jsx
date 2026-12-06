@@ -19,8 +19,14 @@ import './AuthPage.css';
  * - Mention de sécurité
  * - NOUVEAU : Écran de confirmation d'activation après création de compte
  */
-export default function AuthPage({ onAuthSuccess }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset' | 'activation_pending'
+export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPasswordResetComplete }) {
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'reset' | 'activation_pending' | 'new_password'
+
+  useEffect(() => {
+    if (initialMode) {
+      setMode(initialMode);
+    }
+  }, [initialMode]);
 
   // Thème sombre / clair
   const [isDark, setIsDark] = useState(() => {
@@ -276,23 +282,73 @@ export default function AuthPage({ onAuthSuccess }) {
     setError('');
     setSuccessMsg('');
 
-    if (!identifier.trim()) {
-      return setError('Veuillez entrer votre adresse e-mail.');
+    const targetEmail = identifier.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/;
+    if (!targetEmail || !emailRegex.test(targetEmail)) {
+      return setError('Veuillez entrer une adresse e-mail valide.');
     }
 
     setLoading(true);
     try {
-      const { error: err } = await supabase.auth.resetPasswordForEmail(identifier.trim().toLowerCase(), {
-        redirectTo: `${window.location.origin}/reset-password`,
+      const { error: err } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: window.location.origin,
       });
 
       if (err) {
-        setError("Erreur lors de l'envoi du lien de réinitialisation.");
+        console.error('Erreur resetPasswordForEmail :', err);
+        const msg = (err.message || '').toLowerCase();
+        if (msg.includes('rate limit') || msg.includes('too many') || err.status === 429) {
+          setError("Trop de demandes envoyées. Veuillez patienter quelques minutes avant de réessayer.");
+        } else if (msg.includes('fetch') || msg.includes('network')) {
+          setError("Impossible de joindre le serveur d'authentification (vérifiez que votre projet Supabase est actif).");
+        } else {
+          setError(`Erreur lors de l'envoi du lien : ${err.message}`);
+        }
       } else {
-        setSuccessMsg('Lien envoyé ! Vérifiez votre boîte de réception.');
+        setSuccessMsg(
+          `Si un compte existe pour ${targetEmail}, un lien de réinitialisation vient d'être envoyé. Vérifiez votre boîte de réception (et les spams).`
+        );
+      }
+    } catch (exc) {
+      console.error('Exception resetPasswordForEmail :', exc);
+      setError("Serveur d'authentification injoignable. Vérifiez votre connexion ou l'état de votre projet Supabase.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- DÉFINITION DU NOUVEAU MOT DE PASSE (APRÈS CLIC SUR LE LIEN E-MAIL) ---
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    if (password.length < 8) {
+      return setError('Le nouveau mot de passe doit comporter au moins 8 caractères.');
+    }
+    if (password !== confirmPassword) {
+      return setError('Les mots de passe saisis ne correspondent pas.');
+    }
+
+    setLoading(true);
+    try {
+      const { error: err } = await supabase.auth.updateUser({ password });
+      if (err) {
+        setError(`Impossible de mettre à jour le mot de passe : ${err.message}`);
+      } else {
+        setSuccessMsg('Mot de passe mis à jour avec succès ! Redirection vers votre espace...');
+        setPassword('');
+        setConfirmPassword('');
+        setTimeout(() => {
+          if (onPasswordResetComplete) {
+            onPasswordResetComplete();
+          } else {
+            switchMode('login');
+          }
+        }, 1200);
       }
     } catch {
-      setError('Une erreur inattendue est survenue.');
+      setError('Impossible de joindre le serveur. Vérifiez votre connexion.');
     } finally {
       setLoading(false);
     }
@@ -872,6 +928,80 @@ export default function AuthPage({ onAuthSuccess }) {
                 Revenir à la page de connexion
               </button>
             </div>
+          </form>
+        )}
+
+        {/* ══════════════════════════════════════════════════
+            MODE 5 : NOUVEAU MOT DE PASSE (RÉCUPÉRATION)
+            ══════════════════════════════════════════════════ */}
+        {mode === 'new_password' && (
+          <form className="sp-form" onSubmit={handleUpdatePassword}>
+            <h2 className="sp-section-heading">Nouveau mot de passe</h2>
+            <p className="sp-section-sub">Choisissez un nouveau mot de passe sécurisé pour votre compte</p>
+
+            {error && (
+              <div className="sp-alert sp-alert-error">
+                <span className="sp-alert-icon">⚠️</span>
+                <span>{error}</span>
+              </div>
+            )}
+            {successMsg && (
+              <div className="sp-alert sp-alert-success">
+                <span className="sp-alert-icon">✓</span>
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+              </span>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="sp-neu-input sp-input-pwd"
+                placeholder="Nouveau mot de passe (min. 8 caractères)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+              />
+              <button
+                type="button"
+                className="sp-eye-toggle"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label="Afficher / masquer le mot de passe"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+              </span>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="sp-neu-input sp-input-pwd"
+                placeholder="Confirmer le nouveau mot de passe"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+              />
+            </div>
+
+            <button type="submit" className="sp-btn-primary" disabled={loading}>
+              {loading ? <span className="sp-btn-spinner" /> : <span>Enregistrer le mot de passe</span>}
+            </button>
           </form>
         )}
 

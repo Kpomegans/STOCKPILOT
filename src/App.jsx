@@ -190,6 +190,13 @@ export default function App() {
   // null = pas encore vérifié, false = non connecté, objet = session active
   const [supabaseSession, setSupabaseSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(() => {
+    try {
+      return window.location.hash.includes('type=recovery') || window.location.pathname === '/reset-password';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     // Récupère la session courante au démarrage
@@ -198,8 +205,11 @@ export default function App() {
       setAuthLoading(false);
     });
 
-    // Écoute les changements d'état d'authentification (connexion, déconnexion, refresh)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    // Écoute les changements d'état d'authentification (connexion, déconnexion, récupération mot de passe)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      }
       setSupabaseSession(session);
       setAuthLoading(false);
     });
@@ -958,9 +968,20 @@ export default function App() {
     );
   }
 
-  // Si pas de session active → afficher la page d'authentification
-  if (!supabaseSession) {
-    return <AuthPage onAuthSuccess={(session) => setSupabaseSession(session)} />;
+  // Si pas de session active ou récupération de mot de passe en cours → afficher AuthPage
+  if (!supabaseSession || isPasswordRecovery) {
+    return (
+      <AuthPage
+        initialMode={isPasswordRecovery ? 'new_password' : 'login'}
+        onAuthSuccess={(session) => setSupabaseSession(session)}
+        onPasswordResetComplete={() => {
+          setIsPasswordRecovery(false);
+          if (window.location.pathname === '/reset-password' || window.location.hash) {
+            window.history.replaceState({}, document.title, '/');
+          }
+        }}
+      />
+    );
   }
 
   return (
