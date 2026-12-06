@@ -16,7 +16,7 @@
   align-items: center;
   justify-content: center;
   background-color: #ebeef3;
-  padding: 1.5rem 1rem;
+  padding: calc(1.5rem + env(safe-area-inset-top, 0px)) 1rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: #0f172a;

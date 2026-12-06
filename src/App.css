@@ -83,7 +83,7 @@ button:focus-visible {
 header {
   background: #043d22;
   color: #fff;
-  padding: 16px 18px 74px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) calc(18px + env(safe-area-inset-right, 0px)) 74px calc(18px + env(safe-area-inset-left, 0px));
   border-radius: 0 0 28px 28px;
 }
 
@@ -1037,7 +1037,7 @@ nav .sell:active em {
 
   header {
     border-radius: 0 0 32px 32px;
-    padding: 24px 40px 84px;
+    padding: calc(24px + env(safe-area-inset-top, 0px)) 40px 84px;
   }
 
   main {
@@ -1623,6 +1623,26 @@ nav .sell:active em {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+  }
+  .top {
+    gap: 6px;
+  }
+  .logo {
+    font-size: 16.5px;
+    gap: 6px;
+    min-width: 0;
+  }
+  .logo i {
+    width: 32px;
+    height: 32px;
+  }
+  .header-actions {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .ib {
+    width: 34px;
+    height: 34px;
   }
   .role-badge-btn {
     max-width: 100%;
