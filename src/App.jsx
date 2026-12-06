@@ -259,6 +259,19 @@ export default function App() {
     return localStorage.getItem('sp_admin_pin') || '1234';
   });
 
+  // Masque définitivement l'indice "Code PIN par défaut : 1234" dès que le PIN est personnalisé
+  const [hasCustomAdminPin, setHasCustomAdminPin] = useState(() => {
+    try {
+      const savedPin = localStorage.getItem('sp_admin_pin');
+      return (
+        localStorage.getItem('sp_admin_pin_customized') === 'true' ||
+        (Boolean(savedPin) && savedPin !== '1234')
+      );
+    } catch {
+      return false;
+    }
+  });
+
   const [showPinModal, setShowPinModal] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -617,7 +630,11 @@ export default function App() {
       setPinError('');
       showToast('Session Administrateur déverrouillée ✓');
     } else {
-      setPinError('Code PIN incorrect (Code par défaut : 1234)');
+      setPinError(
+        hasCustomAdminPin
+          ? 'Code PIN incorrect. Veuillez réessayer.'
+          : 'Code PIN incorrect (Code par défaut : 1234)'
+      );
     }
   };
 
@@ -657,6 +674,10 @@ export default function App() {
       return;
     }
     setAdminPin(newPinInput);
+    setHasCustomAdminPin(true);
+    try {
+      localStorage.setItem('sp_admin_pin_customized', 'true');
+    } catch {}
     setShowChangePinModal(false);
     setOldPinInput('');
     setNewPinInput('');
@@ -2610,8 +2631,13 @@ export default function App() {
             </div>
 
             <p style={{ fontSize: 13, color: 'var(--mute)', margin: '8px 0 16px', lineHeight: 1.5 }}>
-              Entrez le code PIN Administrateur pour modifier les autorisations et déléguer les droits d'accès.<br />
-              <small style={{ color: 'var(--blue)', fontWeight: 600 }}>Code PIN par défaut : 1234</small>
+              Entrez le code PIN Administrateur pour modifier les autorisations et déléguer les droits d'accès.
+              {!hasCustomAdminPin && (
+                <>
+                  <br />
+                  <small style={{ color: 'var(--blue)', fontWeight: 600 }}>Code PIN par défaut : 1234</small>
+                </>
+              )}
             </p>
 
             <input
@@ -2677,7 +2703,7 @@ export default function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--mute)', display: 'block', marginBottom: 4 }}>
-                  Ancien Code PIN (Actuel : {adminPin})
+                  Ancien Code PIN
                 </label>
                 <input
                   type="password"
