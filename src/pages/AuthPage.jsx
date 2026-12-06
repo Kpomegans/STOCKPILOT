@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { usePwaInstall } from '../hooks/usePwaInstall';
+import PwaInstallModal from '../components/PwaInstallModal';
 import './AuthPage.css';
 
 /**
@@ -65,9 +66,10 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
     canNativeInstall,
     isInstalled: isPwaInstalled,
     isIos,
-    showIosGuide,
-    showManualGuide,
-    triggerInstall
+    isInAppBrowser,
+    guideMode,
+    triggerInstall,
+    closeGuide
   } = usePwaInstall();
 
   // Synchronisation du thème dans le DOM et le localStorage
@@ -633,9 +635,20 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
               <div style={{ marginTop: '0.9rem', textAlign: 'center' }}>
                 <button
                   type="button"
-                  className="sp-link-action"
-                  style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   onClick={triggerInstall}
+                  style={{
+                    background: 'rgba(5, 150, 105, 0.09)',
+                    border: '1px solid rgba(5, 150, 105, 0.28)',
+                    borderRadius: 999,
+                    padding: '8px 16px',
+                    color: '#047857',
+                    fontSize: '0.83rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}
                 >
                   <span>📱</span>
                   <span>
@@ -646,16 +659,6 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
                         : "Installer l'application mobile (PWA)"}
                   </span>
                 </button>
-                {showIosGuide && (
-                  <p style={{ fontSize: '0.78rem', color: '#475569', marginTop: 6, lineHeight: 1.4 }}>
-                    Dans Safari : appuyez sur <b>Partager ↑</b> puis <b>« Sur l'écran d'accueil »</b>.
-                  </p>
-                )}
-                {showManualGuide && (
-                  <p style={{ fontSize: '0.78rem', color: '#475569', marginTop: 6, lineHeight: 1.4 }}>
-                    Dans Chrome : menu <b>⋮</b> → <b>« Installer l'application »</b> / <b>« Ajouter à l'écran d'accueil »</b>.
-                  </p>
-                )}
               </div>
             )}
           </form>
@@ -1046,6 +1049,11 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
         )}
 
       </div>
+      <PwaInstallModal
+        mode={guideMode}
+        isInAppBrowser={isInAppBrowser}
+        onClose={closeGuide}
+      />
     </div>
   );
 }

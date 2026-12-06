@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 
 /**
  * Hook centralisé pour gérer l'installation de la Progressive Web App (PWA)
- * sur Android (via beforeinstallprompt) et iOS (via guide Safari).
+ * sur Android (via beforeinstallprompt) et iOS (via fenêtre d'instructions Safari).
  */
 export function usePwaInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -16,12 +16,23 @@ export function usePwaInstall() {
       return false;
     }
   });
-  const [showIosGuide, setShowIosGuide] = useState(false);
-  const [showManualGuide, setShowManualGuide] = useState(false);
+  const [guideMode, setGuideMode] = useState(null); // null | 'ios' | 'android_manual'
 
   const isIos = (() => {
     try {
-      return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+      const ua = window.navigator.userAgent || '';
+      const iPadOs =
+        window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
+      return /iphone|ipad|ipod/i.test(ua) || iPadOs;
+    } catch {
+      return false;
+    }
+  })();
+
+  const isInAppBrowser = (() => {
+    try {
+      const ua = window.navigator.userAgent || '';
+      return /WhatsApp|FBAN|FBAV|Instagram|Line|MicroMessenger|Snapchat|CriOS/i.test(ua);
     } catch {
       return false;
     }
@@ -36,8 +47,7 @@ export function usePwaInstall() {
     const handleAppInstalled = () => {
       setDeferredPrompt(null);
       setIsInstalled(true);
-      setShowIosGuide(false);
-      setShowManualGuide(false);
+      setGuideMode(null);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -56,26 +66,32 @@ export function usePwaInstall() {
       if (choice?.outcome === 'accepted') {
         setDeferredPrompt(null);
         setIsInstalled(true);
+        setGuideMode(null);
         return 'accepted';
       }
       return 'dismissed';
     }
 
     if (isIos) {
-      setShowIosGuide((prev) => !prev);
+      setGuideMode('ios');
       return 'ios_guide';
     }
 
-    setShowManualGuide((prev) => !prev);
+    setGuideMode('android_manual');
     return 'manual_guide';
   }, [deferredPrompt, isIos]);
+
+  const closeGuide = useCallback(() => {
+    setGuideMode(null);
+  }, []);
 
   return {
     canNativeInstall: Boolean(deferredPrompt),
     isInstalled,
     isIos,
-    showIosGuide,
-    showManualGuide,
-    triggerInstall
+    isInAppBrowser,
+    guideMode,
+    triggerInstall,
+    closeGuide
   };
 }

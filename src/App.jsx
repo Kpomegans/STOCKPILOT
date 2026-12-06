@@ -48,6 +48,7 @@ import './App.css';
 import { supabase } from './lib/supabase';
 import AuthPage from './pages/AuthPage';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import PwaInstallModal from './components/PwaInstallModal';
 import './pages/AuthPage.css';
 
 // --- UTILITAIRES DE FORMATAGE ---
@@ -229,9 +230,10 @@ export default function App() {
     canNativeInstall,
     isInstalled: isPwaInstalled,
     isIos,
-    showIosGuide,
-    showManualGuide,
-    triggerInstall
+    isInAppBrowser,
+    guideMode,
+    triggerInstall,
+    closeGuide
   } = usePwaInstall();
 
   const [theme, setTheme] = useState(() => localStorage.getItem('sp_theme') || 'light');
@@ -2155,20 +2157,10 @@ export default function App() {
                   {canNativeInstall
                     ? "Installer l'application maintenant"
                     : isIos
-                      ? "Installer sur iPhone / iPad"
+                      ? "Comment installer sur iPhone / iPad"
                       : "Installer sur Android / Ordinateur"}
                 </span>
               </button>
-              {showIosGuide && (
-                <p style={{ fontSize: 13, color: 'var(--ink)', marginTop: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--line)' }}>
-                  Sur Safari (iPhone/iPad) : appuyez sur l'icône <b>Partager ↑</b> en bas de l'écran, puis choisissez <b>« Sur l'écran d'accueil »</b>.
-                </p>
-              )}
-              {showManualGuide && (
-                <p style={{ fontSize: 13, color: 'var(--ink)', marginTop: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--line)' }}>
-                  Dans Chrome / Edge : ouvrez le menu <b>⋮</b> en haut à droite puis sélectionnez <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>.
-                </p>
-              )}
             </div>
           )}
 
@@ -3036,6 +3028,12 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <PwaInstallModal
+        mode={guideMode}
+        isInAppBrowser={isInAppBrowser}
+        onClose={closeGuide}
+      />
 
       <div className={`toast ${toast ? 'on' : ''}`}>{toast}</div>
     </div>
