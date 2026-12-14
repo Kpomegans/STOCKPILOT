@@ -222,6 +222,7 @@ export default function App() {
 
   // Déconnexion sécurisée
   const handleSignOut = async () => {
+    setShowLogoutModal(false);
     await supabase.auth.signOut();
     // onAuthStateChange mettra supabaseSession à null automatiquement
   };
@@ -280,6 +281,7 @@ export default function App() {
   // Modal sélecteur de rôle responsive / mobile
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [dbStatus, setDbStatus] = useState('connecting'); // 'connected' | 'offline' | 'connecting'
 
   const [showChangePinModal, setShowChangePinModal] = useState(false);
@@ -1073,7 +1075,7 @@ export default function App() {
             {/* Bouton de déconnexion */}
             <button
               className="ib"
-              onClick={handleSignOut}
+              onClick={() => setShowLogoutModal(true)}
               aria-label="Se déconnecter"
               title={`Déconnecter (${supabaseSession?.user?.email || ''})`}
               style={{ color: 'rgba(239,68,68,0.8)' }}
@@ -2229,6 +2231,32 @@ export default function App() {
       )}
 
       {/* MODAL CLÔTURE DE JOURNÉE */}
+      {showLogoutModal && (
+        <div className="ov" onClick={() => setShowLogoutModal(false)}>
+          <div className="card modal-content-wrap" onClick={(e) => e.stopPropagation()}>
+            <h2>Se déconnecter ?</h2>
+            <p style={{ margin: '14px 0', color: 'var(--mute)', fontSize: 14, lineHeight: 1.6 }}>
+              Voulez-vous vraiment vous déconnecter de votre compte{' '}
+              <b>{supabaseSession?.user?.email || currentShop.co}</b> ?
+            </p>
+            <button
+              className="cta"
+              style={{ background: '#ef4444', color: '#fff' }}
+              onClick={handleSignOut}
+            >
+              Oui, me déconnecter
+            </button>
+            <button
+              className="cta"
+              style={{ background: 'var(--bg)', color: 'var(--ink)', marginTop: 8 }}
+              onClick={() => setShowLogoutModal(false)}
+            >
+              Annuler
+            </button>
+          </div>
+        </div>
+      )}
+
       {showCloseModal && (
         <div className="ov">
           <div className="card modal-content-wrap">
