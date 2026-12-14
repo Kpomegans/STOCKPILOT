@@ -21,8 +21,8 @@ import './AuthPage.css';
  * - Mention de sécurité
  * - NOUVEAU : Écran de confirmation d'activation après création de compte
  */
-export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPasswordResetComplete }) {
-  const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'reset' | 'activation_pending' | 'new_password'
+export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPasswordResetComplete, session = null, onSignOut }) {
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'reset' | 'activation_pending' | 'new_password' | 'create_company'
 
   useEffect(() => {
     if (initialMode) {
@@ -83,6 +83,21 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
       try { localStorage.setItem('sp-theme', 'light'); } catch {}
     }
   }, [isDark]);
+
+  // Pré-remplir le nom complet si l'utilisateur vient de Google OAuth
+  useEffect(() => {
+    if (mode === 'create_company' && session?.user) {
+      const googleName =
+        session.user.user_metadata?.full_name ||
+        session.user.user_metadata?.name ||
+        '';
+      if (googleName && !fullName) {
+        setFullName(googleName);
+      }
+      setError('');
+      setSuccessMsg('');
+    }
+  }, [mode, session]);
 
   const toggleTheme = () => {
     setIsDark(!isDark);
@@ -396,6 +411,54 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
     } catch (e) {
       console.error('Google OAuth exception :', e);
       setError('Impossible de lancer la connexion Google. Vérifiez votre connexion internet.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- CRÉATION D'ENTREPRISE POUR UTILISATEUR GOOGLE ---
+  const handleCreateCompany = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    const trimmedCompany = companyName.trim();
+    const trimmedName = fullName.trim();
+    const trimmedPhone = phone.trim();
+
+    if (!trimmedCompany || trimmedCompany.length < 2) {
+      setError("Veuillez renseigner le nom de votre entreprise ou boutique (au moins 2 caractères).");
+      return;
+    }
+
+    if (!trimmedName || trimmedName.length < 2) {
+      setError('Veuillez renseigner votre nom complet (au moins 2 caractères).');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data, error: err } = await supabase.auth.updateUser({
+        data: {
+          company_name: trimmedCompany,
+          full_name: trimmedName,
+          ...(trimmedPhone ? { phone: trimmedPhone } : {})
+        }
+      });
+
+      if (err) {
+        setError(err.message || "Impossible d'enregistrer votre entreprise. Veuillez réessayer.");
+        return;
+      }
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const updatedSession = sessionData?.session || (session && data?.user ? { ...session, user: data.user } : null);
+
+      if (updatedSession && onAuthSuccess) {
+        onAuthSuccess(updatedSession);
+      }
+    } catch {
+      setError('Impossible de joindre le serveur. Vérifiez votre connexion internet.');
     } finally {
       setLoading(false);
     }
@@ -1045,6 +1108,107 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
             <button type="submit" className="sp-btn-primary" disabled={loading}>
               {loading ? <span className="sp-btn-spinner" /> : <span>Enregistrer le mot de passe</span>}
             </button>
+          </form>
+        )}
+
+        {/* ══════════════════════════════════════════════════
+            MODE 6 : CRÉATION D'ENTREPRISE (APRÈS CONNEXION GOOGLE)
+            ══════════════════════════════════════════════════ */}
+        {mode === 'create_company' && (
+          <form className="sp-form" onSubmit={handleCreateCompany}>
+            <h2 className="sp-section-heading">Créer mon entreprise</h2>
+            <p className="sp-section-sub">
+              {session?.user?.email
+                ? `Connecté avec ${session.user.email}. Renseignez votre entreprise pour accéder à StockPilot.`
+                : "Renseignez le nom de votre entreprise pour accéder à l'application."}
+            </p>
+
+            {error && (
+              <div className="sp-alert sp-alert-error">
+                <span className="sp-alert-icon">⚠️</span>
+                <span>{error}</span>
+              </div>
+            )}
+            {successMsg && (
+              <div className="sp-alert sp-alert-success">
+                <span className="sp-alert-icon">✓</span>
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {/* Nom de l'entreprise */}
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                  <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+              </span>
+              <input
+                type="text"
+                className="sp-neu-input"
+                placeholder="Nom de votre entreprise"
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+
+            {/* Nom complet */}
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+                  <circle cx="12" cy="7" r="4"/>
+                </svg>
+              </span>
+              <input
+                type="text"
+                className="sp-neu-input"
+                placeholder="Nom complet"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+            </div>
+
+            {/* Numéro WhatsApp / Téléphone (optionnel) */}
+            <div className="sp-input-group">
+              <span className="sp-input-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                </svg>
+              </span>
+              <input
+                type="tel"
+                className="sp-neu-input"
+                placeholder="Numéro WhatsApp ou Téléphone (optionnel)"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+            </div>
+
+            <button type="submit" className="sp-btn-primary" disabled={loading}>
+              {loading ? <span className="sp-btn-spinner" /> : <span>Créer mon entreprise et continuer</span>}
+            </button>
+
+            <div className="sp-switch-box">
+              <span>Mauvais compte ? </span>
+              <button
+                type="button"
+                className="sp-link-action"
+                onClick={async () => {
+                  if (onSignOut) {
+                    await onSignOut();
+                  } else {
+                    await supabase.auth.signOut();
+                  }
+                }}
+              >
+                Se déconnecter
+              </button>
+            </div>
           </form>
         )}
 

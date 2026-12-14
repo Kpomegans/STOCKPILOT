@@ -290,7 +290,8 @@ export default function App() {
   // --- GESTION DE L'UTILISATEUR ET ISOLATION STRICTE DES DONNÉES ---
   const currentUser = supabaseSession?.user;
   const currentUserId = currentUser?.id || 'guest';
-  const userCompany = currentUser?.user_metadata?.company_name || 'Ma Boutique';
+  const hasCompanyName = Boolean(currentUser?.user_metadata?.company_name?.trim());
+  const userCompany = currentUser?.user_metadata?.company_name?.trim() || 'Ma Boutique';
 
   // TOUT COMPTE COMMENCE STRICTEMENT À ZÉRO (0 FCFA, 0 VENTE, 0 PRODUIT)
   const [initialBaseAmount, setInitialBaseAmount] = useState(0);
@@ -406,9 +407,9 @@ export default function App() {
 
   // Synchronisation des états locaux lors de la connexion ou changement de session
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     const uid = supabaseSession.user?.id || 'guest';
-    const compName = supabaseSession.user?.user_metadata?.company_name || 'Ma Boutique';
+    const compName = supabaseSession.user?.user_metadata?.company_name?.trim() || 'Ma Boutique';
 
     // Nettoyage immédiat de tout vestige de fausses données (184 500 FCFA, etc.)
     setInitialBaseAmount(0);
@@ -441,38 +442,38 @@ export default function App() {
     const cd = localStorage.getItem(`sp_u_${uid}_closed`);
     setClosedDays(cd ? JSON.parse(cd) : []);
     setNewShopCompany(compName);
-  }, [supabaseSession]);
+  }, [supabaseSession, hasCompanyName]);
 
   // Sauvegardes persistantes strictement isolées par utilisateur
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_shops`, JSON.stringify(shops));
-  }, [shops, currentUserId, supabaseSession]);
+  }, [shops, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_current_shop`, JSON.stringify(currentShop));
-  }, [currentShop, currentUserId, supabaseSession]);
+  }, [currentShop, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_products`, JSON.stringify(products));
-  }, [products, currentUserId, supabaseSession]);
+  }, [products, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_sales`, JSON.stringify(newSales));
-  }, [newSales, currentUserId, supabaseSession]);
+  }, [newSales, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_clients`, JSON.stringify(clients));
-  }, [clients, currentUserId, supabaseSession]);
+  }, [clients, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_closed`, JSON.stringify(closedDays));
-  }, [closedDays, currentUserId, supabaseSession]);
+  }, [closedDays, currentUserId, supabaseSession, hasCompanyName]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -482,7 +483,7 @@ export default function App() {
   // --- SYNCHRONISATION SUPABASE (DONNÉES EN DIRECT + ISOLATION PAR UTILISATEUR) ---
   useEffect(() => {
     let isMounted = true;
-    if (!supabaseSession) return;
+    if (!supabaseSession || !hasCompanyName) return;
 
     const uid = supabaseSession?.user?.id;
     if (!uid || uid === 'demo-proprio') {
@@ -577,7 +578,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [supabaseSession]);
+  }, [supabaseSession, hasCompanyName]);
 
   // Sauvegardes de sécurité
   useEffect(() => {
@@ -1002,12 +1003,22 @@ export default function App() {
     );
   }
 
-  // Si pas de session active ou récupération de mot de passe en cours → afficher AuthPage
-  if (!supabaseSession || isPasswordRecovery) {
+  // Si pas de session active, récupération de mot de passe, ou entreprise non créée (ex: première connexion Google) → afficher AuthPage
+  const needsCompanySetup = Boolean(supabaseSession) && !hasCompanyName;
+
+  if (!supabaseSession || isPasswordRecovery || needsCompanySetup) {
     return (
       <AuthPage
-        initialMode={isPasswordRecovery ? 'new_password' : 'login'}
+        initialMode={
+          isPasswordRecovery
+            ? 'new_password'
+            : needsCompanySetup
+              ? 'create_company'
+              : 'login'
+        }
+        session={supabaseSession}
         onAuthSuccess={(session) => setSupabaseSession(session)}
+        onSignOut={handleSignOut}
         onPasswordResetComplete={() => {
           setIsPasswordRecovery(false);
           if (window.location.pathname === '/reset-password' || window.location.hash) {
