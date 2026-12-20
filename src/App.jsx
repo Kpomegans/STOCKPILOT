@@ -49,6 +49,8 @@ import { supabase } from './lib/supabase';
 import AuthPage from './pages/AuthPage';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
+import SubscriptionView from './components/SubscriptionView';
+import { SUBSCRIPTION_PLANS, TRIAL_DAYS, GRACE_DAYS } from './lib/subscriptionPlans';
 import './pages/AuthPage.css';
 
 // --- UTILITAIRES DE FORMATAGE ---
@@ -284,6 +286,27 @@ export default function App() {
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [dbStatus, setDbStatus] = useState('connecting'); // 'connected' | 'offline' | 'connecting'
 
+  // --- ABONNEMENT & RETOUR DE PAIEMENT ---
+  const [pendingReturnRef, setPendingReturnRef] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('payment_ref') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [subscriptionInfo, setSubscriptionInfo] = useState({
+    state: 'essai',
+    plan: 'essai',
+    planName: `Essai gratuit ${TRIAL_DAYS} jours`,
+    daysRemaining: TRIAL_DAYS,
+    endsAt: null,
+    graceUntil: null,
+    readOnly: false
+  });
+  const [subscriptionPayments, setSubscriptionPayments] = useState([]);
+  const [initialSubPlan, setInitialSubPlan] = useState(null);
+
   const [showChangePinModal, setShowChangePinModal] = useState(false);
   const [oldPinInput, setOldPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
@@ -476,6 +499,92 @@ export default function App() {
     if (!supabaseSession || !hasCompanyName) return;
     localStorage.setItem(`sp_u_${currentUserId}_closed`, JSON.stringify(closedDays));
   }, [closedDays, currentUserId, supabaseSession, hasCompanyName]);
+
+  // Synchronisation du statut d'abonnement depuis le serveur (+ repli local sur created_at)
+  const refreshSubscriptionStatus = async (sessionOverride = null) => {
+    const activeSess = sessionOverride || supabaseSession;
+    if (!activeSess?.user) return;
+
+    const uid = activeSess.user.id;
+    const createdMs = activeSess.user.created_at ? new Date(activeSess.user.created_at).getTime() : Date.now();
+    const trialEndMs = createdMs + TRIAL_DAYS * 86400000;
+    const graceEndMs = trialEndMs + GRACE_DAYS * 86400000;
+    const nowMs = Date.now();
+
+    let fallbackState = 'essai';
+    let fallbackDays = Math.max(0, Math.ceil((trialEndMs - nowMs) / 86400000));
+    let fallbackReadOnly = false;
+    if (nowMs >= graceEndMs) {
+      fallbackState = 'lecture_seule';
+      fallbackDays = 0;
+      fallbackReadOnly = true;
+    } else if (nowMs >= trialEndMs) {
+      fallbackState = 'grace';
+      fallbackDays = Math.max(0, Math.ceil((graceEndMs - nowMs) / 86400000));
+    }
+
+    const localFallback = {
+      state: fallbackState,
+      plan: 'essai',
+      planName: fallbackState === 'essai' ? `Essai gratuit ${TRIAL_DAYS} jours` : fallbackState === 'grace' ? 'Période de grâce' : 'Essai expiré',
+      daysRemaining: fallbackDays,
+      endsAt: new Date(trialEndMs).toISOString(),
+      graceUntil: new Date(graceEndMs).toISOString(),
+      readOnly: fallbackReadOnly
+    };
+
+    try {
+      const res = await fetch('/api/subscription/status', {
+        headers: {
+          Authorization: `Bearer ${activeSess.access_token || ''}`
+        }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && data.subscription) {
+          setSubscriptionInfo(data.subscription);
+          setSubscriptionPayments(Array.isArray(data.payments) ? data.payments : []);
+          try {
+            localStorage.setItem(`sp_u_${uid}_subscription`, JSON.stringify(data.subscription));
+          } catch {}
+          return;
+        }
+      }
+    } catch {}
+
+    try {
+      const cached = localStorage.getItem(`sp_u_${uid}_subscription`);
+      if (cached) {
+        setSubscriptionInfo(JSON.parse(cached));
+        return;
+      }
+    } catch {}
+
+    setSubscriptionInfo(localFallback);
+  };
+
+  useEffect(() => {
+    if (!supabaseSession || !hasCompanyName) return;
+    refreshSubscriptionStatus(supabaseSession);
+  }, [supabaseSession, hasCompanyName]);
+
+  // Ouvrir automatiquement l'écran abonnement lors d'un retour de paiement ou reprise
+  useEffect(() => {
+    if (!supabaseSession || !hasCompanyName) return;
+    if (pendingReturnRef) {
+      setCurrentTab('abonnement');
+      if (window.location.search.includes('payment_ref=')) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      return;
+    }
+    try {
+      const savedPending = localStorage.getItem(`sp_u_${currentUserId}_pending_payment`);
+      if (savedPending) {
+        setCurrentTab('abonnement');
+      }
+    } catch {}
+  }, [supabaseSession, hasCompanyName, pendingReturnRef, currentUserId]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -781,6 +890,11 @@ export default function App() {
 
   // --- ENCAISSEMENT : AJOUT AUTOMATIQUE AU PRIX DU DASHBOARD ---
   const handleValidateSale = () => {
+    if (subscriptionInfo.readOnly) {
+      showToast('Mode lecture seule : renouvelez votre abonnement pour encaisser');
+      setCurrentTab('abonnement');
+      return;
+    }
     if (!cartLines.length) return;
     const rcv = Number(receivedAmount) || 0;
     if (paymentMethod === 'Espèces' && rcv < totalToPay) {
@@ -856,6 +970,11 @@ export default function App() {
   };
 
   const handleAddProduct = () => {
+    if (subscriptionInfo.readOnly) {
+      showToast('Mode lecture seule : renouvelez votre abonnement pour modifier le stock');
+      setCurrentTab('abonnement');
+      return;
+    }
     const pSell = Number(newProdSell);
     const pBuy = Number(newProdBuy) || 0;
     const pStock = Number(newProdStock) || 0;
@@ -955,6 +1074,11 @@ export default function App() {
   };
 
   const handleReceiveStock = (productId, qtyToReceive) => {
+    if (subscriptionInfo.readOnly) {
+      showToast('Mode lecture seule : renouvelez votre abonnement pour réapprovisionner');
+      setCurrentTab('abonnement');
+      return;
+    }
     const qty = parseInt(qtyToReceive, 10);
     if (!qty || isNaN(qty) || qty <= 0) {
       showToast('Veuillez saisir une quantité valide à réceptionner (ex: 20, 50)');
@@ -1123,7 +1247,34 @@ export default function App() {
         </div>
 
         <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-          <span className="trial">Essai gratuit · 14 jours restants</span>
+          <button
+            type="button"
+            className="trial"
+            onClick={() => setCurrentTab('abonnement')}
+            style={{
+              border: 0,
+              cursor: 'pointer',
+              background:
+                subscriptionInfo.state === 'lecture_seule'
+                  ? 'rgba(239, 68, 68, 0.9)'
+                  : subscriptionInfo.state === 'grace'
+                    ? 'rgba(245, 158, 11, 0.9)'
+                    : undefined,
+              color:
+                subscriptionInfo.state === 'lecture_seule' || subscriptionInfo.state === 'grace'
+                  ? '#fff'
+                  : undefined
+            }}
+            title="Voir les plans d'abonnement et gérer votre formule"
+          >
+            {subscriptionInfo.state === 'actif'
+              ? `${subscriptionInfo.planName} · ${subscriptionInfo.daysRemaining} j restants`
+              : subscriptionInfo.state === 'grace'
+                ? `Grâce · ${subscriptionInfo.daysRemaining} j restants — Renouveler`
+                : subscriptionInfo.state === 'lecture_seule'
+                  ? 'Lecture seule · Réactiver mon abonnement'
+                  : `Essai gratuit · ${subscriptionInfo.daysRemaining} j restants — Voir les plans`}
+          </button>
           {currentPermissions.canClose && (
             <button
               className="trial"
@@ -1148,6 +1299,74 @@ export default function App() {
           ========================================================= */}
       {currentTab === 'accueil' && (
         <main className="dashboard-grid">
+          {/* BANDEAU INFORMATION PLANS D'ABONNEMENT & ACCÈS RAPIDE */}
+          <div
+            className="card"
+            style={{
+              gridColumn: '1 / -1',
+              border:
+                subscriptionInfo.state === 'lecture_seule'
+                  ? '1.5px solid rgba(239, 68, 68, 0.45)'
+                  : '1.5px solid rgba(5, 150, 105, 0.35)',
+              background:
+                subscriptionInfo.state === 'lecture_seule'
+                  ? 'rgba(239, 68, 68, 0.06)'
+                  : 'rgba(5, 150, 105, 0.05)'
+            }}
+          >
+            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="av" style={{ background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#059669', color: '#fff' }}>
+                  <Crown size={18} />
+                </span>
+                <div>
+                  <b style={{ fontSize: 15, color: 'var(--ink)' }}>
+                    {subscriptionInfo.state === 'actif'
+                      ? `Abonnement ${subscriptionInfo.planName} actif (${subscriptionInfo.daysRemaining} j restants)`
+                      : subscriptionInfo.state === 'lecture_seule'
+                        ? 'Mode lecture seule — Renouvelez pour continuer'
+                        : `Formules StockPilot · ${subscriptionInfo.planName} (${subscriptionInfo.daysRemaining} j)`}
+                  </b>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--mute)' }}>
+                    Starter {fmt(3000)} FCFA/mois · Pro {fmt(5000)} FCFA/mois · Business {fmt(15000)} FCFA/mois
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {SUBSCRIPTION_PLANS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="qb"
+                    onClick={() => {
+                      setInitialSubPlan(p.id);
+                      setCurrentTab('abonnement');
+                    }}
+                    style={{
+                      background: p.badge ? '#059669' : 'var(--card)',
+                      color: p.badge ? '#fff' : 'var(--ink)',
+                      border: '1px solid var(--line)',
+                      fontSize: 12
+                    }}
+                  >
+                    {p.name} · {fmt(p.monthlyPrice)} F
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="qb"
+                  onClick={() => {
+                    setInitialSubPlan(null);
+                    setCurrentTab('abonnement');
+                  }}
+                  style={{ background: 'var(--blue)', color: '#fff', fontSize: 12 }}
+                >
+                  Voir les plans
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* CARTE DE BIENVENUE SI COMPTE VIERGE (0 PRODUIT) */}
           {products.length === 0 && (
             <div
@@ -1935,6 +2154,31 @@ export default function App() {
           ========================================================= */}
       {currentTab === 'plus' && (
         <main className="fullwidth-layout">
+          {/* CARTE ACCÈS DIRECT ABONNEMENT & FORMULES */}
+          <div className="card" style={{ marginBottom: 14, border: '1.5px solid rgba(5, 150, 105, 0.35)', background: 'rgba(5, 150, 105, 0.05)' }}>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="av" style={{ background: '#059669', color: '#fff' }}>
+                  <Crown size={18} />
+                </span>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>Mon Abonnement & Formules</h2>
+                  <span style={{ fontSize: 12, color: 'var(--mute)' }}>
+                    Statut : <b>{subscriptionInfo.planName}</b> · Starter 3 000 / Pro 5 000 / Business 15 000 FCFA
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="cta"
+                style={{ width: 'auto', margin: 0, padding: '10px 16px', fontSize: 13, background: '#059669' }}
+                onClick={() => setCurrentTab('abonnement')}
+              >
+                Gérer mon abonnement
+              </button>
+            </div>
+          </div>
+
           <div className="card">
             <h2>Carnet d'Adresses Clients</h2>
             <ul className="list">
@@ -2230,6 +2474,45 @@ export default function App() {
         </main>
       )}
 
+      {/* =========================================================
+          VUE 6 : ABONNEMENT & PAIEMENT SÉCURISÉ
+          ========================================================= */}
+      {currentTab === 'abonnement' && (
+        <SubscriptionView
+          key={initialSubPlan || 'sub-view'}
+          session={supabaseSession}
+          companyName={currentShop.co}
+          subscription={subscriptionInfo}
+          payments={subscriptionPayments}
+          initialPlan={initialSubPlan}
+          pendingReturnRef={pendingReturnRef}
+          onClearPendingReturnRef={() => setPendingReturnRef('')}
+          onSubscriptionUpdated={async (verifyRes) => {
+            if (verifyRes?.activation?.currentPeriodEndsAt) {
+              const uid = supabaseSession?.user?.id || 'guest';
+              const nextSub = {
+                state: 'actif',
+                plan: verifyRes.payment?.plan || 'pro',
+                planName: SUBSCRIPTION_PLANS.find((x) => x.id === verifyRes.payment?.plan)?.name || 'Actif',
+                daysRemaining: Math.max(
+                  1,
+                  Math.ceil((new Date(verifyRes.activation.currentPeriodEndsAt).getTime() - Date.now()) / 86400000)
+                ),
+                endsAt: verifyRes.activation.currentPeriodEndsAt,
+                graceUntil: verifyRes.activation.graceUntil,
+                readOnly: false
+              };
+              setSubscriptionInfo(nextSub);
+              try {
+                localStorage.setItem(`sp_u_${uid}_subscription`, JSON.stringify(nextSub));
+              } catch {}
+            }
+            await refreshSubscriptionStatus();
+          }}
+          notify={showToast}
+        />
+      )}
+
       {/* MODAL CLÔTURE DE JOURNÉE */}
       {showLogoutModal && (
         <div className="ov" onClick={() => setShowLogoutModal(false)}>
@@ -2443,6 +2726,16 @@ export default function App() {
             <path d="M18 17V9M13 17V5M8 17v-3"/>
           </svg>
           <span>Rapports</span>
+        </button>
+
+        <button
+          className="nav-btn-abonnement"
+          aria-current={currentTab === 'abonnement' ? 'page' : undefined}
+          onClick={() => setCurrentTab('abonnement')}
+          title="Formules et abonnement"
+        >
+          <Crown size={20} />
+          <span>Abonnement</span>
         </button>
 
         <button
