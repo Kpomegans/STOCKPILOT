@@ -146,10 +146,10 @@ Supabase PostgreSQL est la source principale des données.
 
 ## 11. ABONNEMENTS ET PAIEMENTS
 - Essai gratuit de 30 jours sans carte obligatoire.
-- Formules d'abonnement : **Découverte**, **Professionnel**, **Business** et **Enterprise**.
-- Paiements mensuels et annuels.
+- Formules d'abonnement : **Starter**, **Pro** et **Business**.
+- Paiements mensuels, trimestriels (-5 %) et annuels (2 mois offerts).
 - Tarifs configurables en FCFA.
-- Intégration prioritaire de **PayGate** pour supporter **Flooz** et **T-Money**.
+- Moyens de paiement génériques : **Mobile Money**, **Carte bancaire**, **Autre moyen de paiement**.
 - Vérifier les paiements côté serveur (webhooks sécurisés).
 - Ne jamais activer un abonnement sur une simple confirmation frontend.
 
@@ -191,7 +191,7 @@ Développer StockPilot dans cet ordre chronologique strict :
 9. Achats et ventes
 10. Facturation PDF
 11. Abonnements
-12. PayGate
+12. Paiements sécurisés (point de branchement serveur)
 13. Statistiques
 14. Administration SaaS
 15. Intelligence artificielle

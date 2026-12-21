@@ -1,6 +1,6 @@
 # StockPilot
 
-Application moderne de gestion de stock, caisse enregistreuse et facturation sécurisée (FCFA, Mobile Money Flooz & T-Money).
+Application moderne de gestion de stock, caisse enregistreuse et facturation sécurisée (FCFA, Espèces, Mobile Money & Carte bancaire).
 
 ## Structure du Projet (Vite + React)
 

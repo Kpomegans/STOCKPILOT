@@ -1,6 +1,6 @@
 # RÈGLES DE FACTURATION ET ABONNEMENTS SAAS - STOCKPILOT
 
-Ce document régit l'émission des documents comptables (PDF) et la monétisation SaaS via PayGate.
+Ce document régit l'émission des documents comptables (PDF) et la monétisation SaaS via paiement sécurisé.
 
 ---
 
@@ -26,11 +26,9 @@ Ce document régit l'émission des documents comptables (PDF) et la monétisatio
 
 ---
 
-## 3. Passerelle de Paiement PayGate (Flooz & T-Money)
-* **Moyens de paiement locaux :** Intégration prioritaire de **PayGate** pour supporter les paiements mobiles incontournables au Togo :
-  * **Flooz** (Moov Africa Togo)
-  * **T-Money** (Togocom)
+## 3. Passerelle de Paiement Sécurisée (Mobile Money & Carte bancaire)
+* **Moyens de paiement génériques :** Affichage exclusivement générique dans toute l'application (**Mobile Money**, **Carte bancaire**, **Autre moyen de paiement**), sans mentionner de nom d'opérateur ou de prestataire.
 * **Vérification côté serveur :** La confirmation d'un paiement et le basculement d'un abonnement vers le statut `actif` doivent résulter **exclusivement** :
   * D'une notification webhook signée et validée par le serveur.
-  * Ou d'une interrogation directe de l'API de PayGate depuis une route API sécurisée côté serveur.
+  * Ou d'une interrogation directe de l'API de paiement depuis une route API sécurisée côté serveur.
 * **Règle absolue :** Ne **JAMAIS** activer un abonnement ou marquer une facture comme payée sur la foi d'un appel direct ou d'une réponse frontend.

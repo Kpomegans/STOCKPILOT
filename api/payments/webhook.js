@@ -33,7 +33,7 @@ export default async function handler(req, res) {
       });
       return res.status(event.statusCode || 401).json({
         success: false,
-        error: event.error || 'Requête webhook rejetée.'
+        error: event.error || 'Requête de notification rejetée.'
       });
     }
 
@@ -74,7 +74,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, duplicate: true });
     }
 
-    // Retrouver la transaction par référence ou provider_tx_id
+    // Retrouver la transaction par référence ou transactionId
     let payment = null;
     if (event.reference) {
       const { data } = await admin
@@ -84,11 +84,11 @@ export default async function handler(req, res) {
         .maybeSingle();
       payment = data;
     }
-    if (!payment && event.providerTxId) {
+    if (!payment && event.transactionId) {
       const { data } = await admin
         .from('payments')
         .select('*')
-        .eq('provider_tx_id', event.providerTxId)
+        .eq('provider_tx_id', event.transactionId)
         .maybeSingle();
       payment = data;
     }
@@ -97,13 +97,11 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, ignored: 'payment_not_found' });
     }
 
-    // Recoupement obligatoire via verifyPayment côté serveur
+    // Recoupement obligatoire côté serveur via verifyPayment
     const verification = await provider.verifyPayment({
-      payment: {
-        ...payment,
-        provider_tx_id: event.providerTxId || payment.provider_tx_id
-      },
-      providerSessionId: payment.provider_session_id
+      transactionId: event.transactionId || payment.provider_tx_id,
+      sessionId: payment.provider_session_id,
+      payment
     });
 
     if (verification.status === 'reussi') {
@@ -113,7 +111,7 @@ export default async function handler(req, res) {
         .from('payments')
         .update({
           status: verification.status,
-          provider_tx_id: verification.providerTxId || payment.provider_tx_id,
+          provider_tx_id: verification.transactionId || payment.provider_tx_id,
           verified_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         })
@@ -122,7 +120,7 @@ export default async function handler(req, res) {
     }
 
     return res.status(200).json({ success: true, status: verification.status });
-  } catch (err) {
+  } catch {
     return res.status(500).json({
       success: false,
       error: 'Erreur interne lors du traitement de la notification.'

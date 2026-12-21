@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { computeServerAmount } from '../_payments/plans.js';
+import { GENERIC_PAYMENT_METHODS, computePlanPricing } from '../../plans.config.js';
+import { validatePlanDowngrade } from '../_payments/gate.js';
 import { getPaymentProvider, logPaymentStep } from '../_payments/index.js';
 import { getSupabaseAdmin, getUserCompanyId, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
 
@@ -17,6 +18,11 @@ function resolveAppUrl(req) {
   return host ? `${proto}://${host}` : '';
 }
 
+function normalizePaymentMethod(rawMethod) {
+  const found = GENERIC_PAYMENT_METHODS.find((m) => m.id === rawMethod);
+  return found ? found.id : 'Mobile Money';
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Méthode non autorisée.' });
@@ -29,19 +35,73 @@ export default async function handler(req, res) {
     }
 
     const body = parseBody(req);
-    const { plan, durationMonths = 1, phone = '' } = body;
+    const { plan, duration = 1, durationMonths, paymentMethod, currentUsage = {} } = body;
 
-    // Montant strictement calculé côté serveur
-    const pricing = computeServerAmount(plan, durationMonths);
+    // Montant strictement calculé côté serveur à partir de plans.config.js
+    const pricing = computePlanPricing(plan, durationMonths || duration);
+    const safeMethod = normalizePaymentMethod(paymentMethod);
     const provider = getPaymentProvider();
     const admin = getSupabaseAdmin();
     const companyId = await getUserCompanyId(admin, user.id);
     const companyName = user.user_metadata?.company_name?.trim() || 'Ma Boutique';
-    const customerName = user.user_metadata?.full_name?.trim() || companyName;
-    const customerEmail = user.email || `${user.id}@stockpilot.local`;
 
-    // Anti double-clic : réutiliser une transaction en_attente récente (< 15 min)
+    // Contrôle côté serveur en cas de baisse de plan (downgrade)
+    let serverProductsCount = Number(currentUsage?.products || 0);
+    const serverShopsCount = Math.max(1, Number(currentUsage?.shops || 1));
+    const serverUsersCount = Math.max(1, Number(currentUsage?.users || 1));
+
     if (admin) {
+      if (companyId) {
+        const [{ count: dbProdCount }, { count: dbStoreCount }, { count: dbMemberCount }] = await Promise.all([
+          admin.from('products').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
+          admin.from('stores').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
+          admin.from('company_memberships').select('id', { count: 'exact', head: true }).eq('company_id', companyId)
+        ]);
+        serverProductsCount = Math.max(serverProductsCount, dbProdCount || 0);
+        const maxShops = Math.max(serverShopsCount, dbStoreCount || 1);
+        const maxUsers = Math.max(serverUsersCount, dbMemberCount || 1);
+
+        const { data: currentSub } = await admin
+          .from('subscriptions')
+          .select('plan, status, current_period_ends_at')
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        const isActivePaid =
+          currentSub &&
+          currentSub.plan !== 'essai' &&
+          currentSub.status === 'actif' &&
+          currentSub.current_period_ends_at &&
+          new Date(currentSub.current_period_ends_at).getTime() > Date.now();
+
+        if (isActivePaid) {
+          const check = validatePlanDowngrade(pricing.plan.id, {
+            products: serverProductsCount,
+            shops: maxShops,
+            users: maxUsers
+          });
+          if (!check.allowed) {
+            return res.status(422).json({
+              success: false,
+              error: check.reason
+            });
+          }
+        }
+      } else {
+        const check = validatePlanDowngrade(pricing.plan.id, {
+          products: serverProductsCount,
+          shops: serverShopsCount,
+          users: serverUsersCount
+        });
+        if (!check.allowed) {
+          return res.status(422).json({
+            success: false,
+            error: check.reason
+          });
+        }
+      }
+
+      // Anti double-clic : réutiliser une transaction en_attente récente (< 15 min)
       const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
       const { data: existingPending } = await admin
         .from('payments')
@@ -49,6 +109,7 @@ export default async function handler(req, res) {
         .eq('user_id', user.id)
         .eq('plan', pricing.plan.id)
         .eq('duration_months', pricing.durationMonths)
+        .eq('payment_method', safeMethod)
         .eq('status', 'en_attente')
         .eq('provider', provider.name)
         .gte('created_at', fifteenMinutesAgo)
@@ -62,6 +123,7 @@ export default async function handler(req, res) {
           status: 'en_attente',
           plan: existingPending.plan,
           durationMonths: existingPending.duration_months,
+          paymentMethod: existingPending.payment_method,
           provider: existingPending.provider
         });
 
@@ -70,13 +132,15 @@ export default async function handler(req, res) {
           reused: true,
           payment: {
             reference: existingPending.reference,
+            transactionId: existingPending.provider_tx_id,
             sessionId: existingPending.provider_session_id,
-            checkoutUrl: existingPending.checkout_url,
+            paymentUrl: existingPending.checkout_url,
             status: existingPending.status,
             amount: Number(existingPending.expected_amount),
             currency: existingPending.currency,
             plan: existingPending.plan,
             durationMonths: existingPending.duration_months,
+            paymentMethod: existingPending.payment_method,
             provider: existingPending.provider
           }
         });
@@ -86,17 +150,20 @@ export default async function handler(req, res) {
     const reference = `SP-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const appUrl = resolveAppUrl(req);
     const returnUrl = appUrl ? `${appUrl}/?payment_ref=${encodeURIComponent(reference)}` : undefined;
-    const description = `Abonnement StockPilot ${pricing.plan.name} (${pricing.durationLabel}) - ${companyName}`;
+    const webhookUrl = appUrl ? `${appUrl}/api/payments/webhook` : undefined;
 
     const created = await provider.createPayment({
-      reference,
+      plan: pricing.plan,
+      durationMonths: pricing.durationMonths,
       amountDecimal: pricing.amountDecimal,
+      amountNumber: pricing.amountNumber,
       currency: pricing.currency,
-      description,
-      customerEmail,
-      customerName,
-      customerPhone: String(phone || user.user_metadata?.phone || '').trim(),
+      paymentMethod: safeMethod,
+      user,
+      companyName,
+      reference,
       returnUrl,
+      webhookUrl,
       appUrl,
       metadata: {
         reference,
@@ -104,7 +171,8 @@ export default async function handler(req, res) {
         company_id: companyId,
         company_name: companyName,
         plan: pricing.plan.id,
-        duration_months: pricing.durationMonths
+        duration_months: pricing.durationMonths,
+        payment_method: safeMethod
       }
     });
 
@@ -112,20 +180,22 @@ export default async function handler(req, res) {
       const { error: insertErr } = await admin.from('payments').insert({
         reference,
         provider: created.provider,
-        provider_session_id: created.providerSessionId,
-        provider_tx_id: created.providerTxId,
+        provider_session_id: created.sessionId || null,
+        provider_tx_id: created.transactionId || null,
         user_id: user.id,
         company_id: companyId,
         company_name: companyName,
         plan: pricing.plan.id,
         duration_months: pricing.durationMonths,
+        payment_method: safeMethod,
         expected_amount: pricing.amountNumber,
         currency: pricing.currency,
         status: 'en_attente',
-        checkout_url: created.checkoutUrl,
+        checkout_url: created.paymentUrl,
         metadata: {
           plan_name: pricing.plan.name,
-          duration_label: pricing.durationLabel
+          duration_label: pricing.duration.label,
+          payment_method: safeMethod
         }
       });
 
@@ -143,6 +213,7 @@ export default async function handler(req, res) {
       status: 'en_attente',
       plan: pricing.plan.id,
       durationMonths: pricing.durationMonths,
+      paymentMethod: safeMethod,
       provider: created.provider
     });
 
@@ -151,13 +222,15 @@ export default async function handler(req, res) {
       reused: false,
       payment: {
         reference,
-        sessionId: created.providerSessionId,
-        checkoutUrl: created.checkoutUrl,
+        transactionId: created.transactionId || null,
+        sessionId: created.sessionId || null,
+        paymentUrl: created.paymentUrl,
         status: 'en_attente',
         amount: pricing.amountNumber,
         currency: pricing.currency,
         plan: pricing.plan.id,
         durationMonths: pricing.durationMonths,
+        paymentMethod: safeMethod,
         provider: created.provider
       }
     });

@@ -50,7 +50,8 @@ import AuthPage from './pages/AuthPage';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
 import SubscriptionView from './components/SubscriptionView';
-import { SUBSCRIPTION_PLANS, TRIAL_DAYS, GRACE_DAYS } from './lib/subscriptionPlans';
+import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
+import { canUse, checkLimit } from './lib/subscriptionGate.js';
 import './pages/AuthPage.css';
 
 // --- UTILITAIRES DE FORMATAGE ---
@@ -298,14 +299,18 @@ export default function App() {
   const [subscriptionInfo, setSubscriptionInfo] = useState({
     state: 'essai',
     plan: 'essai',
+    effectivePlan: 'business',
     planName: `Essai gratuit ${TRIAL_DAYS} jours`,
     daysRemaining: TRIAL_DAYS,
+    reminderLevel: null,
     endsAt: null,
     graceUntil: null,
     readOnly: false
   });
   const [subscriptionPayments, setSubscriptionPayments] = useState([]);
   const [initialSubPlan, setInitialSubPlan] = useState(null);
+  const [initialSubStep, setInitialSubStep] = useState('plans');
+  const [upgradePrompt, setUpgradePrompt] = useState(null);
 
   const [showChangePinModal, setShowChangePinModal] = useState(false);
   const [oldPinInput, setOldPinInput] = useState('');
@@ -501,38 +506,98 @@ export default function App() {
   }, [closedDays, currentUserId, supabaseSession, hasCompanyName]);
 
   // Synchronisation du statut d'abonnement depuis le serveur (+ repli local sur created_at)
+  const computeLocalSubscriptionState = (cachedSub, userCreatedAt) => {
+    const nowMs = Date.now();
+    if (cachedSub && cachedSub.plan !== 'essai' && cachedSub.endsAt) {
+      const endMs = new Date(cachedSub.endsAt).getTime();
+      const graceEndMs = cachedSub.graceUntil
+        ? new Date(cachedSub.graceUntil).getTime()
+        : endMs + GRACE_DAYS * 86400000;
+      const planCfg = getPlanConfig(cachedSub.plan);
+
+      if (endMs > nowMs) {
+        const days = Math.max(1, Math.ceil((endMs - nowMs) / 86400000));
+        return {
+          ...cachedSub,
+          state: 'actif',
+          plan: planCfg.id,
+          planName: planCfg.name,
+          daysRemaining: days,
+          reminderLevel: days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
+          readOnly: false
+        };
+      }
+      if (graceEndMs > nowMs) {
+        return {
+          ...cachedSub,
+          state: 'grace',
+          plan: planCfg.id,
+          planName: planCfg.name,
+          daysRemaining: Math.max(1, Math.ceil((graceEndMs - nowMs) / 86400000)),
+          reminderLevel: null,
+          readOnly: false
+        };
+      }
+      return {
+        ...cachedSub,
+        state: 'lecture_seule',
+        plan: planCfg.id,
+        planName: planCfg.name,
+        daysRemaining: 0,
+        reminderLevel: null,
+        readOnly: true
+      };
+    }
+
+    const createdMs = userCreatedAt ? new Date(userCreatedAt).getTime() : nowMs;
+    const trialEndMs = createdMs + TRIAL_DAYS * 86400000;
+    const graceEndMs = trialEndMs + GRACE_DAYS * 86400000;
+
+    if (trialEndMs > nowMs) {
+      const days = Math.max(1, Math.ceil((trialEndMs - nowMs) / 86400000));
+      return {
+        state: 'essai',
+        plan: 'essai',
+        effectivePlan: 'business',
+        planName: `Essai gratuit ${TRIAL_DAYS} jours`,
+        daysRemaining: days,
+        reminderLevel: days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
+        endsAt: new Date(trialEndMs).toISOString(),
+        graceUntil: new Date(graceEndMs).toISOString(),
+        readOnly: false
+      };
+    }
+    if (graceEndMs > nowMs) {
+      return {
+        state: 'grace',
+        plan: 'essai',
+        effectivePlan: 'business',
+        planName: 'Fin d’essai (période de grâce)',
+        daysRemaining: Math.max(1, Math.ceil((graceEndMs - nowMs) / 86400000)),
+        reminderLevel: null,
+        endsAt: new Date(trialEndMs).toISOString(),
+        graceUntil: new Date(graceEndMs).toISOString(),
+        readOnly: false
+      };
+    }
+    return {
+      state: 'lecture_seule',
+      plan: 'essai',
+      effectivePlan: 'starter',
+      planName: 'Essai expiré',
+      daysRemaining: 0,
+      reminderLevel: null,
+      endsAt: new Date(trialEndMs).toISOString(),
+      graceUntil: new Date(graceEndMs).toISOString(),
+      readOnly: true
+    };
+  };
+
   const refreshSubscriptionStatus = async (sessionOverride = null) => {
     const activeSess = sessionOverride || supabaseSession;
     if (!activeSess?.user) return;
 
     const uid = activeSess.user.id;
-    const createdMs = activeSess.user.created_at ? new Date(activeSess.user.created_at).getTime() : Date.now();
-    const trialEndMs = createdMs + TRIAL_DAYS * 86400000;
-    const graceEndMs = trialEndMs + GRACE_DAYS * 86400000;
-    const nowMs = Date.now();
-
-    let fallbackState = 'essai';
-    let fallbackDays = Math.max(0, Math.ceil((trialEndMs - nowMs) / 86400000));
-    let fallbackReadOnly = false;
-    if (nowMs >= graceEndMs) {
-      fallbackState = 'lecture_seule';
-      fallbackDays = 0;
-      fallbackReadOnly = true;
-    } else if (nowMs >= trialEndMs) {
-      fallbackState = 'grace';
-      fallbackDays = Math.max(0, Math.ceil((graceEndMs - nowMs) / 86400000));
-    }
-
-    const localFallback = {
-      state: fallbackState,
-      plan: 'essai',
-      planName: fallbackState === 'essai' ? `Essai gratuit ${TRIAL_DAYS} jours` : fallbackState === 'grace' ? 'Période de grâce' : 'Essai expiré',
-      daysRemaining: fallbackDays,
-      endsAt: new Date(trialEndMs).toISOString(),
-      graceUntil: new Date(graceEndMs).toISOString(),
-      readOnly: fallbackReadOnly
-    };
-
     try {
       const res = await fetch('/api/subscription/status', {
         headers: {
@@ -552,15 +617,13 @@ export default function App() {
       }
     } catch {}
 
+    let cachedSub = null;
     try {
-      const cached = localStorage.getItem(`sp_u_${uid}_subscription`);
-      if (cached) {
-        setSubscriptionInfo(JSON.parse(cached));
-        return;
-      }
+      const raw = localStorage.getItem(`sp_u_${uid}_subscription`);
+      if (raw) cachedSub = JSON.parse(raw);
     } catch {}
 
-    setSubscriptionInfo(localFallback);
+    setSubscriptionInfo(computeLocalSubscriptionState(cachedSub, activeSess.user.created_at));
   };
 
   useEffect(() => {
@@ -707,6 +770,72 @@ export default function App() {
   // Permissions actives pour le rôle courant
   const currentPermissions = permissions[role] || DEFAULT_PERMISSIONS[role] || DEFAULT_PERMISSIONS.caissier;
 
+  // Helpers centraux de gating (canUse / checkLimit) reliés au plan actif
+  const totalStoresCount = useMemo(
+    () => shops.reduce((acc, s) => acc + (s.st?.length || 0), 0),
+    [shops]
+  );
+
+  const requireFeature = (feature, customTitle) => {
+    const check = canUse(subscriptionInfo, feature);
+    if (!check.allowed) {
+      setUpgradePrompt({
+        title: customTitle || (check.readOnlyBlocked ? 'Mode lecture seule actif' : 'Fonctionnalité du plan supérieur'),
+        message: check.reason,
+        targetPlan: check.requiredPlan || 'pro'
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const requireLimit = (resource, currentCount, customTitle) => {
+    const check = checkLimit(subscriptionInfo, resource, currentCount);
+    if (!check.allowed) {
+      setUpgradePrompt({
+        title: customTitle || (check.readOnlyBlocked ? 'Mode lecture seule actif' : 'Limite du plan atteinte'),
+        message: check.reason,
+        targetPlan: check.requiredPlan || 'pro'
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const verifyServerAction = async (payload) => {
+    if (!supabaseSession?.access_token) return { allowed: true };
+    try {
+      const res = await fetch('/api/subscription/validate-action', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${supabaseSession.access_token}`
+        },
+        body: JSON.stringify(payload)
+      });
+      if (res.status === 403 || res.status === 422) {
+        const data = await res.json().catch(() => ({}));
+        setUpgradePrompt({
+          title: 'Contrôle abonnement serveur',
+          message: data?.reason || 'Cette action nécessite un abonnement supérieur ou actif.',
+          targetPlan: data?.requiredPlan || 'pro'
+        });
+        return { allowed: false };
+      }
+    } catch {}
+    return { allowed: true };
+  };
+
+  // Si l'utilisateur repasse en Starter, ramener la période du graphique à 7 jours et revenir en Admin si nécessaire
+  useEffect(() => {
+    if (!canUse(subscriptionInfo, 'reports30d').allowed && period === 30) {
+      setPeriod(7);
+    }
+    if (!canUse(subscriptionInfo, 'multiUsers').allowed && role !== 'proprietaire') {
+      setRole('proprietaire');
+    }
+  }, [subscriptionInfo, period, role]);
+
   // Redirection automatique si un rôle sans droit se trouve sur l'onglet Stock ou Rapports
   useEffect(() => {
     if (!currentPermissions.canViewStock && currentTab === 'stock') {
@@ -722,6 +851,9 @@ export default function App() {
   // Gestion du basculement sécurisé de rôle
   const handleSelectRole = (targetRole) => {
     if (targetRole === role) return;
+    if (targetRole !== 'proprietaire' && !requireFeature('multiUsers', 'Multi-utilisateurs réservé au plan Pro')) {
+      return;
+    }
     if (targetRole === 'proprietaire') {
       // Déverrouillage Administrateur requis par code PIN
       setTargetRoleToUnlock('proprietaire');
@@ -752,6 +884,9 @@ export default function App() {
 
   // Délégation de permission : SEUL l'Administrateur peut déléguer !
   const handleTogglePermission = (targetRole, permKey) => {
+    if (!requireFeature('roleDelegation', 'Délégation des droits réservée au plan Business')) {
+      return;
+    }
     if (role !== 'proprietaire') {
       showToast('Accès refusé : Seul l\'Administrateur peut déléguer les droits.');
       return;
@@ -808,15 +943,21 @@ export default function App() {
   const totalSalesCountToday = initialBaseCount + newSales.length;
   const avgBasket = totalSalesCountToday ? Math.round(totalDashboardToday / totalSalesCountToday) : 0;
 
-  // Répartition par mode de règlement (100% réel, calculé sur les encaissements)
+  // Répartition par mode de règlement générique (100% réel, calculé sur les encaissements)
   const paymentBreakdown = useMemo(() => {
     const res = {
       'Espèces': 0,
-      'Flooz': 0,
-      'T-Money': 0
+      'Mobile Money': 0,
+      'Carte bancaire': 0
     };
     newSales.forEach((s) => {
-      res[s.pay] = (res[s.pay] || 0) + s.tot;
+      if (s.pay === 'Espèces') {
+        res['Espèces'] += s.tot;
+      } else if (s.pay === 'Carte bancaire') {
+        res['Carte bancaire'] += s.tot;
+      } else {
+        res['Mobile Money'] += s.tot;
+      }
     });
     return res;
   }, [newSales]);
@@ -890,9 +1031,7 @@ export default function App() {
 
   // --- ENCAISSEMENT : AJOUT AUTOMATIQUE AU PRIX DU DASHBOARD ---
   const handleValidateSale = () => {
-    if (subscriptionInfo.readOnly) {
-      showToast('Mode lecture seule : renouvelez votre abonnement pour encaisser');
-      setCurrentTab('abonnement');
+    if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) {
       return;
     }
     if (!cartLines.length) return;
@@ -901,8 +1040,8 @@ export default function App() {
       showToast(`Montant reçu insuffisant (${fmt(rcv)} FCFA vs ${fmt(totalToPay)} FCFA)`);
       return;
     }
-    if (paymentMethod !== 'Espèces' && String(receivedAmount).replace(/\D/g, '').length < 8) {
-      showToast(`Entrez le numéro ${paymentMethod} valide (8 chiffres)`);
+    if (paymentMethod === 'Mobile Money' && String(receivedAmount).replace(/\D/g, '').length < 8) {
+      showToast('Entrez un numéro Mobile Money valide (8 chiffres minimum)');
       return;
     }
 
@@ -969,12 +1108,16 @@ export default function App() {
     });
   };
 
-  const handleAddProduct = () => {
-    if (subscriptionInfo.readOnly) {
-      showToast('Mode lecture seule : renouvelez votre abonnement pour modifier le stock');
-      setCurrentTab('abonnement');
+  const handleAddProduct = async () => {
+    if (!requireLimit('products', products.length, 'Limite de produits atteinte')) {
       return;
     }
+    const serverCheck = await verifyServerAction({
+      resource: 'products',
+      currentCount: products.length
+    });
+    if (!serverCheck.allowed) return;
+
     const pSell = Number(newProdSell);
     const pBuy = Number(newProdBuy) || 0;
     const pStock = Number(newProdStock) || 0;
@@ -1016,6 +1159,9 @@ export default function App() {
   };
 
   const handleAddClient = () => {
+    if (!requireFeature('clientBook', 'Carnet clients réservé au plan Pro')) {
+      return;
+    }
     if (!newClientName.trim()) {
       showToast('Le nom du client est requis');
       return;
@@ -1041,8 +1187,17 @@ export default function App() {
     showToast(`Magasin actif : ${st} (${co}) ✓`);
   };
 
-  const handleAddShop = (e) => {
+  const handleAddShop = async (e) => {
     if (e) e.preventDefault();
+    if (!requireLimit('shops', totalStoresCount, 'Limite de boutiques atteinte')) {
+      return;
+    }
+    const serverCheck = await verifyServerAction({
+      resource: 'shops',
+      currentCount: totalStoresCount
+    });
+    if (!serverCheck.allowed) return;
+
     let name = newShopName.trim();
     if (!name) {
       showToast('Saisissez le nom du magasin ou de la boutique');
@@ -1074,9 +1229,7 @@ export default function App() {
   };
 
   const handleReceiveStock = (productId, qtyToReceive) => {
-    if (subscriptionInfo.readOnly) {
-      showToast('Mode lecture seule : renouvelez votre abonnement pour réapprovisionner');
-      setCurrentTab('abonnement');
+    if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) {
       return;
     }
     const qty = parseInt(qtyToReceive, 10);
@@ -1095,7 +1248,70 @@ export default function App() {
     showToast(`+${qty} ${product.n} réceptionné(s) en stock ✓`);
   };
 
+  const handleExportSalesCsv = () => {
+    if (!requireFeature('exportExcelPdf', 'Export Excel/PDF réservé au plan Business')) {
+      return;
+    }
+    try {
+      const headers = ['Ticket', 'Date', 'Heure', 'Client', 'Moyen de paiement', 'Sous-total', 'Remise', 'Total FCFA'];
+      const rows = newSales.map((s) => [
+        s.no,
+        s.date,
+        s.t,
+        `"${String(s.cl || '').replace(/"/g, '""')}"`,
+        s.pay === 'Espèces' || s.pay === 'Carte bancaire' ? s.pay : 'Mobile Money',
+        s.sub,
+        s.d || 0,
+        s.tot
+      ]);
+      const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `StockPilot-Ventes-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Export Excel (.csv) téléchargé ✓');
+    } catch {
+      showToast('Impossible d’exporter le fichier');
+    }
+  };
+
+  const handleExportSummaryPdf = () => {
+    if (!requireFeature('exportExcelPdf', 'Export Excel/PDF réservé au plan Business')) {
+      return;
+    }
+    downloadReceipt(
+      {
+        no: `BILAN-${new Date().toISOString().slice(0, 10)}`,
+        date: new Date().toLocaleDateString('fr-FR'),
+        t: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        cl: currentShop.co,
+        pay: 'Synthèse multi-canaux',
+        sub: totalDashboardToday,
+        d: 0,
+        tot: totalDashboardToday,
+        rcv: totalDashboardToday,
+        chg: 0,
+        items: newSales.slice(0, 20).map((s) => ({
+          q: 1,
+          n: `${s.no} (${s.pay === 'Espèces' || s.pay === 'Carte bancaire' ? s.pay : 'Mobile Money'})`,
+          p: s.tot
+        }))
+      },
+      showToast
+    );
+  };
+
   const lowStockProducts = products.filter((p) => p.s <= p.min);
+  const stockAlertsAllowed = canUse(subscriptionInfo, 'stockAlerts').allowed;
+  const profitMarginsAllowed = canUse(subscriptionInfo, 'profitMargins').allowed;
+  const clientBookAllowed = canUse(subscriptionInfo, 'clientBook').allowed;
+  const roleDelegationAllowed = canUse(subscriptionInfo, 'roleDelegation').allowed;
+  const prioritySupportAllowed = canUse(subscriptionInfo, 'priorityWhatsappSupport').allowed;
 
   // --- RENDU CONDITIONNEL : AUTH ou APP ---
   // Pendant la vérification de session, on affiche un écran de chargement
@@ -1250,7 +1466,11 @@ export default function App() {
           <button
             type="button"
             className="trial"
-            onClick={() => setCurrentTab('abonnement')}
+            onClick={() => {
+              setInitialSubPlan(null);
+              setInitialSubStep('plans');
+              setCurrentTab('abonnement');
+            }}
             style={{
               border: 0,
               cursor: 'pointer',
@@ -1272,8 +1492,8 @@ export default function App() {
               : subscriptionInfo.state === 'grace'
                 ? `Grâce · ${subscriptionInfo.daysRemaining} j restants — Renouveler`
                 : subscriptionInfo.state === 'lecture_seule'
-                  ? 'Lecture seule · Réactiver mon abonnement'
-                  : `Essai gratuit · ${subscriptionInfo.daysRemaining} j restants — Voir les plans`}
+                  ? 'Lecture seule · Renouveler'
+                  : `Essai gratuit · ${subscriptionInfo.daysRemaining} jours restants`}
           </button>
           {currentPermissions.canClose && (
             <button
@@ -1285,7 +1505,11 @@ export default function App() {
                 background: 'rgba(255, 255, 255, 0.2)',
                 color: '#fff'
               }}
-              onClick={() => setShowCloseModal(true)}
+              onClick={() => {
+                if (requireFeature('dailyClosure', 'Mode lecture seule actif')) {
+                  setShowCloseModal(true);
+                }
+              }}
               title="Clôturer la journée de caisse"
             >
               Clôturer la journée
@@ -1293,6 +1517,72 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {/* BANNIÈRES RAPPELS J-3 / J-1, PÉRIODE DE GRÂCE 7J & MODE LECTURE SEULE */}
+      {(subscriptionInfo.state === 'lecture_seule' ||
+        subscriptionInfo.state === 'grace' ||
+        subscriptionInfo.reminderLevel === 'J-3' ||
+        subscriptionInfo.reminderLevel === 'J-1') &&
+        currentTab !== 'abonnement' && (
+          <div
+            style={{
+              maxWidth: 1120,
+              margin: '12px auto 0',
+              padding: '12px 16px',
+              borderRadius: 14,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              background:
+                subscriptionInfo.state === 'lecture_seule'
+                  ? 'rgba(239, 68, 68, 0.12)'
+                  : subscriptionInfo.state === 'grace'
+                    ? 'rgba(245, 158, 11, 0.14)'
+                    : 'rgba(5, 150, 105, 0.1)',
+              border:
+                subscriptionInfo.state === 'lecture_seule'
+                  ? '1.5px solid rgba(239, 68, 68, 0.45)'
+                  : subscriptionInfo.state === 'grace'
+                    ? '1.5px solid rgba(245, 158, 11, 0.5)'
+                    : '1.5px solid rgba(5, 150, 105, 0.4)'
+            }}
+          >
+            <div style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--ink)' }}>
+              {subscriptionInfo.state === 'lecture_seule' ? (
+                <>
+                  <b style={{ color: '#dc2626' }}>Mode lecture seule actif :</b> vos données sont protégées (consultation et export ouverts), mais les ventes et modifications sont bloquées.
+                </>
+              ) : subscriptionInfo.state === 'grace' ? (
+                <>
+                  <b style={{ color: '#b45309' }}>Période de grâce ({subscriptionInfo.daysRemaining} j restants) :</b> renouvelez maintenant pour éviter le passage en mode lecture seule.
+                </>
+              ) : (
+                <>
+                  <b style={{ color: '#059669' }}>Rappel {subscriptionInfo.reminderLevel} :</b> votre {subscriptionInfo.state === 'essai' ? 'essai gratuit' : 'abonnement'} arrive à échéance dans <b>{subscriptionInfo.daysRemaining} jour(s)</b>.
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="qb"
+              onClick={() => {
+                setInitialSubPlan(subscriptionInfo.plan !== 'essai' ? subscriptionInfo.plan : 'pro');
+                setInitialSubStep(subscriptionInfo.state === 'essai' ? 'plans' : 'summary');
+                setCurrentTab('abonnement');
+              }}
+              style={{
+                background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#054a29',
+                color: '#fff',
+                fontWeight: 700,
+                padding: '8px 14px'
+              }}
+            >
+              {subscriptionInfo.state === 'essai' ? 'Choisir un plan' : 'Renouveler'}
+            </button>
+          </div>
+        )}
 
       {/* =========================================================
           VUE 1 : ACCUEIL / TABLEAU DE BORD
@@ -1333,18 +1623,19 @@ export default function App() {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {SUBSCRIPTION_PLANS.map((p) => (
+                {PLAN_LIST.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     className="qb"
                     onClick={() => {
                       setInitialSubPlan(p.id);
+                      setInitialSubStep('summary');
                       setCurrentTab('abonnement');
                     }}
                     style={{
-                      background: p.badge ? '#059669' : 'var(--card)',
-                      color: p.badge ? '#fff' : 'var(--ink)',
+                      background: p.recommended ? '#059669' : 'var(--card)',
+                      color: p.recommended ? '#fff' : 'var(--ink)',
                       border: '1px solid var(--line)',
                       fontSize: 12
                     }}
@@ -1357,6 +1648,7 @@ export default function App() {
                   className="qb"
                   onClick={() => {
                     setInitialSubPlan(null);
+                    setInitialSubStep('plans');
                     setCurrentTab('abonnement');
                   }}
                   style={{ background: 'var(--blue)', color: '#fff', fontSize: 12 }}
@@ -1411,6 +1703,7 @@ export default function App() {
               </p>
               <button
                 onClick={() => {
+                  if (!requireLimit('products', products.length, 'Limite de produits atteinte')) return;
                   setCurrentTab('stock');
                   setShowNewProd(true);
                 }}
@@ -1456,6 +1749,7 @@ export default function App() {
 
             <button
               onClick={() => {
+                if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) return;
                 setModalRestockQty('');
                 setShowRestockModal(true);
               }}
@@ -1465,7 +1759,14 @@ export default function App() {
               Entrée
             </button>
 
-            <button onClick={() => setShowScannerModal(true)} title="Scanner code-barres">
+            <button
+              onClick={() => {
+                if (requireFeature('barcodeScanner', 'Scanner réservé au plan Pro')) {
+                  setShowScannerModal(true);
+                }
+              }}
+              title="Scanner code-barres"
+            >
               <span><ScanBarcode size={22} strokeWidth={2.4} /></span>
               Scanner
             </button>
@@ -1482,7 +1783,16 @@ export default function App() {
               <h2>Évolution des ventes</h2>
               <div className="seg" role="group" aria-label="Période">
                 <button aria-pressed={period === 7} onClick={() => setPeriod(7)}>7 j</button>
-                <button aria-pressed={period === 30} onClick={() => setPeriod(30)}>30 j</button>
+                <button
+                  aria-pressed={period === 30}
+                  onClick={() => {
+                    if (requireFeature('reports30d', 'Rapports 30 jours réservés au plan Pro')) {
+                      setPeriod(30);
+                    }
+                  }}
+                >
+                  30 j
+                </button>
               </div>
             </div>
             <div style={{ color: 'var(--mute)', fontSize: 13, marginTop: 4 }}>
@@ -1538,8 +1848,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Alerte Produits sous le seuil (Affichée UNIQUEMENT si des produits sont effectivement sous le seuil) */}
-          {lowStockProducts.length > 0 && (
+          {/* Alerte Produits sous le seuil (Pro / Business / Essai) */}
+          {lowStockProducts.length > 0 && stockAlertsAllowed && (
             <button
               className="alert"
               onClick={() => setCurrentTab('stock')}
@@ -1572,7 +1882,7 @@ export default function App() {
             </button>
           )}
 
-          {/* Modes de paiement du jour (100% Dynamique) */}
+          {/* Modes de paiement du jour (libellés génériques uniquement) */}
           <div className="card">
             <div className="row">
               <h2>Modes de paiement du jour</h2>
@@ -1581,8 +1891,10 @@ export default function App() {
               {(() => {
                 const espAmt = paymentBreakdown['Espèces'] || 0;
                 const espPct = totalDashboardToday > 0 ? Math.round((espAmt / totalDashboardToday) * 100) : 0;
-                const mmAmt = (paymentBreakdown['Flooz'] || 0) + (paymentBreakdown['T-Money'] || 0);
+                const mmAmt = paymentBreakdown['Mobile Money'] || 0;
                 const mmPct = totalDashboardToday > 0 ? Math.round((mmAmt / totalDashboardToday) * 100) : 0;
+                const cardAmt = paymentBreakdown['Carte bancaire'] || 0;
+                const cardPct = totalDashboardToday > 0 ? Math.round((cardAmt / totalDashboardToday) * 100) : 0;
                 return (
                   <>
                     {/* Espèces */}
@@ -1608,7 +1920,7 @@ export default function App() {
                       <div className="row" style={{ marginBottom: 6 }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                           <i className="sw" style={{ background: '#4ddc17', width: 9, height: 9, borderRadius: '50%' }}></i>
-                          Mobile Money (Flooz & T-Money)
+                          Mobile Money
                         </span>
                         <span>
                           <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : fmt(mmAmt)}</b>{' '}
@@ -1618,6 +1930,24 @@ export default function App() {
                       </div>
                       <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
                         <div style={{ width: `${mmPct}%`, height: '100%', background: '#4ddc17', borderRadius: 99, transition: 'width 0.3s' }}></div>
+                      </div>
+                    </div>
+
+                    {/* Carte bancaire */}
+                    <div style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+                      <div className="row" style={{ marginBottom: 6 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                          <i className="sw" style={{ background: '#3b82f6', width: 9, height: 9, borderRadius: '50%' }}></i>
+                          Carte bancaire
+                        </span>
+                        <span>
+                          <b style={{ fontWeight: 800 }}>{hideAmounts ? '••••••' : fmt(cardAmt)}</b>{' '}
+                          <small style={{ color: 'var(--mute)' }}>FCFA</small>{' '}
+                          <span style={{ color: 'var(--mute)', fontSize: 12, marginLeft: 6, fontWeight: 600 }}>{cardPct} %</span>
+                        </span>
+                      </div>
+                      <div style={{ height: 8, borderRadius: 99, background: 'var(--bg)', overflow: 'hidden' }}>
+                        <div style={{ width: `${cardPct}%`, height: '100%', background: '#3b82f6', borderRadius: 99, transition: 'width 0.3s' }}></div>
                       </div>
                     </div>
                   </>
@@ -1706,7 +2036,11 @@ export default function App() {
               </div>
               <button
                 className="qb"
-                onClick={() => setShowScannerModal(true)}
+                onClick={() => {
+                  if (requireFeature('barcodeScanner', 'Scanner réservé au plan Pro')) {
+                    setShowScannerModal(true);
+                  }
+                }}
                 title="Biper un article avec le scanner"
                 style={{
                   display: 'flex',
@@ -1836,7 +2170,10 @@ export default function App() {
                 </select>
                 <button
                   className="qb"
-                  onClick={() => setShowNewClientForm(!showNewClientForm)}
+                  onClick={() => {
+                    if (!requireFeature('clientBook', 'Carnet clients réservé au plan Pro')) return;
+                    setShowNewClientForm(!showNewClientForm);
+                  }}
                   style={{ whiteSpace: 'nowrap' }}
                 >
                   + Nouveau
@@ -1876,7 +2213,7 @@ export default function App() {
 
               <div className="fl">Mode de règlement</div>
               <div className="pm">
-                {['Espèces', 'Flooz', 'T-Money'].map((m) => (
+                {['Espèces', 'Mobile Money', 'Carte bancaire'].map((m) => (
                   <button
                     key={m}
                     aria-pressed={paymentMethod === m}
@@ -1888,12 +2225,22 @@ export default function App() {
               </div>
 
               <label className="fl">
-                {paymentMethod === 'Espèces' ? 'Montant reçu en espèces (FCFA)' : `Numéro ${paymentMethod} du client`}
+                {paymentMethod === 'Espèces'
+                  ? 'Montant reçu en espèces (FCFA)'
+                  : paymentMethod === 'Mobile Money'
+                    ? 'Numéro Mobile Money du client'
+                    : 'Référence de paiement par carte (facultatif)'}
               </label>
               <input
                 className="fld"
-                type={paymentMethod === 'Espèces' ? 'number' : 'tel'}
-                placeholder={paymentMethod === 'Espèces' ? String(totalToPay) : 'Ex: 90123456'}
+                type={paymentMethod === 'Espèces' ? 'number' : paymentMethod === 'Mobile Money' ? 'tel' : 'text'}
+                placeholder={
+                  paymentMethod === 'Espèces'
+                    ? String(totalToPay)
+                    : paymentMethod === 'Mobile Money'
+                      ? 'Ex: 90123456'
+                      : 'Ex: Ticket TPE'
+                }
                 value={receivedAmount}
                 onChange={(e) => setReceivedAmount(e.target.value)}
               />
@@ -1933,13 +2280,20 @@ export default function App() {
                     className="qb"
                     style={{ borderColor: 'var(--pri)', color: 'var(--pri)', fontWeight: 600 }}
                     onClick={() => {
+                      if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) return;
                       setModalRestockQty('');
                       setShowRestockModal(true);
                     }}
                   >
                     + Entrée de stock
                   </button>
-                  <button className="qb" onClick={() => setShowNewProd(!showNewProd)}>
+                  <button
+                    className="qb"
+                    onClick={() => {
+                      if (!showNewProd && !requireLimit('products', products.length, 'Limite de produits atteinte')) return;
+                      setShowNewProd(!showNewProd);
+                    }}
+                  >
                     {showNewProd ? 'Fermer' : '+ Nouveau produit'}
                   </button>
                 </div>
@@ -2002,7 +2356,11 @@ export default function App() {
                 </p>
                 <button
                   className="cta"
-                  onClick={() => setShowNewProd(true)}
+                  onClick={() => {
+                    if (requireLimit('products', products.length, 'Limite de produits atteinte')) {
+                      setShowNewProd(true);
+                    }
+                  }}
                   style={{ maxWidth: 280, margin: '0 auto' }}
                 >
                   + Enregistrer mon premier produit
@@ -2026,7 +2384,7 @@ export default function App() {
                       </div>
 
                       <div className="stock-item-body">
-                        {currentPermissions.canViewBuy && (
+                        {currentPermissions.canViewBuy && profitMarginsAllowed && (
                           <div className="stock-meta-row">
                             <span>Achat fournisseur :</span>
                             <b>{fmt(p.buy)} FCFA</b>
@@ -2082,7 +2440,19 @@ export default function App() {
       {currentTab === 'reports' && currentPermissions.canViewReports && (
         <main className="fullwidth-layout">
           <div className="card">
-            <h2>Synthèse Financière du Jour</h2>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <h2 style={{ margin: 0 }}>Synthèse Financière du Jour</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="qb" onClick={handleExportSalesCsv}>
+                  <Download size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                  Exporter Excel (.csv)
+                </button>
+                <button type="button" className="qb" onClick={handleExportSummaryPdf}>
+                  <Download size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                  Exporter PDF
+                </button>
+              </div>
+            </div>
             <div className="grid2" style={{ marginTop: 12 }}>
               <div className="card kpi" style={{ margin: 0 }}>
                 <div className="t">Chiffre d'affaires encaissé total</div>
@@ -2172,26 +2542,72 @@ export default function App() {
                 type="button"
                 className="cta"
                 style={{ width: 'auto', margin: 0, padding: '10px 16px', fontSize: 13, background: '#059669' }}
-                onClick={() => setCurrentTab('abonnement')}
+                onClick={() => {
+                  setInitialSubPlan(null);
+                  setInitialSubStep('plans');
+                  setCurrentTab('abonnement');
+                }}
               >
                 Gérer mon abonnement
               </button>
             </div>
           </div>
 
+          {prioritySupportAllowed && (
+            <div className="card" style={{ marginBottom: 14, border: '1px solid rgba(5, 150, 105, 0.35)' }}>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 15 }}>Support WhatsApp prioritaire (Business)</h2>
+                  <span style={{ fontSize: 12, color: 'var(--mute)' }}>Assistance dédiée incluse dans votre formule</span>
+                </div>
+                <button
+                  type="button"
+                  className="qb"
+                  onClick={() => {
+                    const msg = `Bonjour support StockPilot, je contacte l'assistance prioritaire pour l'entreprise ${currentShop.co}.`;
+                    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+                  }}
+                >
+                  Contacter sur WhatsApp
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="card">
-            <h2>Carnet d'Adresses Clients</h2>
-            <ul className="list">
-              {clients.map((c, idx) => (
-                <li key={idx}>
-                  <span className="av"><User size={18} /></span>
-                  <div className="grow">
-                    <b>{c.n}</b>
-                    <span>{c.tel || 'Aucun numéro de téléphone enregistré'}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <div className="row">
+              <h2>Carnet d'Adresses Clients</h2>
+              {!clientBookAllowed && (
+                <button
+                  type="button"
+                  className="qb"
+                  onClick={() => {
+                    setInitialSubPlan('pro');
+                    setInitialSubStep('plans');
+                    setCurrentTab('abonnement');
+                  }}
+                >
+                  Passer au plan supérieur
+                </button>
+              )}
+            </div>
+            {clientBookAllowed ? (
+              <ul className="list">
+                {clients.map((c, idx) => (
+                  <li key={idx}>
+                    <span className="av"><User size={18} /></span>
+                    <div className="grow">
+                      <b>{c.n}</b>
+                      <span>{c.tel || 'Aucun numéro de téléphone enregistré'}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ fontSize: 13, color: 'var(--mute)', margin: '10px 0 0' }}>
+                Le carnet d’adresses clients complet est inclus dès le plan <b>Pro</b> (5 000 FCFA/mois).
+              </p>
+            )}
           </div>
 
           {/* SÉLECTEUR DE PROFIL */}
@@ -2240,18 +2656,36 @@ export default function App() {
                   <div>
                     <h2 style={{ margin: 0 }}>Centre de Délégation des Droits</h2>
                     <span style={{ fontSize: 13, color: 'var(--mute)' }}>
-                      En tant qu'Administrateur, vous décidez qui peut voir quoi dans l'application.
+                      {roleDelegationAllowed
+                        ? "En tant qu'Administrateur, vous décidez qui peut voir quoi dans l'application."
+                        : 'La personnalisation fine des droits est incluse dans le plan Business (15 000 FCFA/mois).'}
                     </span>
                   </div>
                 </div>
-                <button
-                  className="qb"
-                  onClick={() => setShowChangePinModal(true)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-                >
-                  <KeyRound size={14} />
-                  <span>Changer PIN Admin</span>
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {!roleDelegationAllowed && (
+                    <button
+                      type="button"
+                      className="qb"
+                      style={{ background: '#059669', color: '#fff', fontSize: 12 }}
+                      onClick={() => {
+                        setInitialSubPlan('business');
+                        setInitialSubStep('plans');
+                        setCurrentTab('abonnement');
+                      }}
+                    >
+                      Passer au plan supérieur
+                    </button>
+                  )}
+                  <button
+                    className="qb"
+                    onClick={() => setShowChangePinModal(true)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+                  >
+                    <KeyRound size={14} />
+                    <span>Changer PIN Admin</span>
+                  </button>
+                </div>
               </div>
 
               {/* SECTION RÔLE CAISSIER */}
@@ -2479,21 +2913,28 @@ export default function App() {
           ========================================================= */}
       {currentTab === 'abonnement' && (
         <SubscriptionView
-          key={initialSubPlan || 'sub-view'}
+          key={`${initialSubPlan || 'sub'}-${initialSubStep}`}
           session={supabaseSession}
           companyName={currentShop.co}
           subscription={subscriptionInfo}
           payments={subscriptionPayments}
+          currentUsage={{
+            products: products.length,
+            shops: totalStoresCount,
+            users: 1
+          }}
           initialPlan={initialSubPlan}
+          initialStep={initialSubStep}
           pendingReturnRef={pendingReturnRef}
           onClearPendingReturnRef={() => setPendingReturnRef('')}
           onSubscriptionUpdated={async (verifyRes) => {
             if (verifyRes?.activation?.currentPeriodEndsAt) {
               const uid = supabaseSession?.user?.id || 'guest';
+              const nextPlanCfg = getPlanConfig(verifyRes.payment?.plan || 'pro');
               const nextSub = {
                 state: 'actif',
-                plan: verifyRes.payment?.plan || 'pro',
-                planName: SUBSCRIPTION_PLANS.find((x) => x.id === verifyRes.payment?.plan)?.name || 'Actif',
+                plan: nextPlanCfg.id,
+                planName: nextPlanCfg.name,
                 daysRemaining: Math.max(
                   1,
                   Math.ceil((new Date(verifyRes.activation.currentPeriodEndsAt).getTime() - Date.now()) / 86400000)
@@ -2511,6 +2952,44 @@ export default function App() {
           }}
           notify={showToast}
         />
+      )}
+
+      {/* MODAL LIMITE OU FONCTIONNALITÉ PLAN SUPÉRIEUR */}
+      {upgradePrompt && (
+        <div className="ov" onClick={() => setUpgradePrompt(null)}>
+          <div className="card modal-content-wrap" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <span className="av" style={{ background: '#059669', color: '#fff' }}>
+                <Crown size={20} />
+              </span>
+              <h2 style={{ margin: 0, fontSize: 18 }}>{upgradePrompt.title}</h2>
+            </div>
+            <p style={{ margin: '10px 0 18px', fontSize: 14, color: 'var(--mute)', lineHeight: 1.55 }}>
+              {upgradePrompt.message}
+            </p>
+            <button
+              type="button"
+              className="cta"
+              style={{ background: 'linear-gradient(135deg, #054a29, #097341)' }}
+              onClick={() => {
+                setInitialSubPlan(upgradePrompt.targetPlan || 'pro');
+                setInitialSubStep('plans');
+                setUpgradePrompt(null);
+                setCurrentTab('abonnement');
+              }}
+            >
+              Passer au plan supérieur
+            </button>
+            <button
+              type="button"
+              className="cta"
+              style={{ background: 'var(--bg)', color: 'var(--ink)', marginTop: 8 }}
+              onClick={() => setUpgradePrompt(null)}
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
       )}
 
       {/* MODAL CLÔTURE DE JOURNÉE */}
@@ -2782,9 +3261,8 @@ export default function App() {
               <button
                 className={`role-option-card ${role === 'gestionnaire' ? 'selected' : ''}`}
                 onClick={() => {
-                  setRole('gestionnaire');
                   setShowRoleModal(false);
-                  showToast('Profil activé : Gestionnaire (Accès Stocks, Réassorts & Clôtures) ✓');
+                  handleSelectRole('gestionnaire');
                 }}
               >
                 <div className="role-opt-icon gestionnaire-icon">
@@ -2829,9 +3307,8 @@ export default function App() {
               <button
                 className={`role-option-card ${role === 'caissier' ? 'selected' : ''}`}
                 onClick={() => {
-                  setRole('caissier');
                   setShowRoleModal(false);
-                  showToast('Profil activé : Caissier (Ventes & Caisse, Stock masqué)');
+                  handleSelectRole('caissier');
                 }}
               >
                 <div className="role-opt-icon caissier-icon">
@@ -3168,7 +3645,11 @@ export default function App() {
               <button
                 className="qb"
                 style={{ width: '100%', padding: 12, fontWeight: 700, borderColor: '#4ddc17', color: 'var(--text)' }}
-                onClick={() => setShowAddShopForm(true)}
+                onClick={() => {
+                  if (requireLimit('shops', totalStoresCount, 'Limite de boutiques atteinte')) {
+                    setShowAddShopForm(true);
+                  }
+                }}
               >
                 + Ajouter une boutique ou un magasin
               </button>

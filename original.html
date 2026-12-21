@@ -196,8 +196,8 @@ nav .sell svg{width:22px;height:22px}
     <div class="row"><h2>Dernières ventes</h2><button data-soon="Historique des ventes" style="color:var(--blue);font-weight:700;font-size:13px">Historique</button></div>
     <ul class="list">
       <li><span class="av">🧾</span><div class="grow"><b>Client de passage</b><span>FAC-0001 · 10:42 · Espèces</span></div><span class="amt" data-m="3500">3 500</span></li>
-      <li><span class="av">🧾</span><div class="grow"><b>Mme Amavi</b><span>FAC-0002 · 11:15 · Flooz</span></div><span class="amt" data-m="12800">12 800</span></li>
-      <li><span class="av">🧾</span><div class="grow"><b>Ets Kokou</b><span>FAC-0003 · 12:03 · T-Money</span></div><span class="amt" data-m="45000">45 000</span></li>
+      <li><span class="av">🧾</span><div class="grow"><b>Mme Amavi</b><span>FAC-0002 · 11:15 · Mobile Money</span></div><span class="amt" data-m="12800">12 800</span></li>
+      <li><span class="av">🧾</span><div class="grow"><b>Ets Kokou</b><span>FAC-0003 · 12:03 · Carte bancaire</span></div><span class="amt" data-m="45000">45 000</span></li>
     </ul>
   </div>
 
@@ -246,7 +246,7 @@ nav .sell svg{width:22px;height:22px}
     <label for="disc" class="fl">Remise en FCFA (facultatif, laissez vide sinon)</label>
     <input class="fld" id="disc" type="number" min="0" inputmode="numeric" placeholder="0">
     <div class="fl">Mode de paiement</div>
-    <div class="pm" id="pm"><button aria-pressed="true">Espèces</button><button aria-pressed="false">Flooz</button><button aria-pressed="false">T-Money</button></div>
+    <div class="pm" id="pm"><button aria-pressed="true">Espèces</button><button aria-pressed="false">Mobile Money</button><button aria-pressed="false">Carte bancaire</button></div>
     <label for="rcv" class="fl" id="rl">Montant reçu (FCFA)</label>
     <input class="fld" id="rcv" type="number" inputmode="numeric">
     <div class="tr" id="chg"></div>
@@ -365,8 +365,8 @@ $('pay').onclick=()=>{
 };
 $('newS').onclick=()=>{$('ov').hidden=true};
 const MIN={1:10,2:10,3:15,4:20,5:20,6:10};
-const base={n:18,tot:184500,u:{1:42,2:31,3:9,4:27,5:14,6:6},pay:{'Espèces':95940,'Flooz':55350,'T-Money':33210}};
-const sales=[{no:'FAC-0003',cl:'Ets Kokou',t:'12:03',pay:'T-Money',tot:45000,seed:1},{no:'FAC-0002',cl:'Mme Amavi',t:'11:15',pay:'Flooz',tot:12800,seed:1},{no:'FAC-0001',cl:'Client de passage',t:'10:42',pay:'Espèces',tot:3500,seed:1}];
+const base={n:18,tot:184500,u:{1:42,2:31,3:9,4:27,5:14,6:6},pay:{'Espèces':95940,'Mobile Money':55350,'Carte bancaire':33210}};
+const sales=[{no:'FAC-0003',cl:'Ets Kokou',t:'12:03',pay:'Carte bancaire',tot:45000,seed:1},{no:'FAC-0002',cl:'Mme Amavi',t:'11:15',pay:'Mobile Money',tot:12800,seed:1},{no:'FAC-0001',cl:'Client de passage',t:'10:42',pay:'Espèces',tot:3500,seed:1}];
 const cardList=t=>[...document.querySelectorAll('#dm .card')].find(c=>{const h=c.querySelector('h2');return h&&h.textContent.trim()===t}).querySelector('ul');
 function pdfBytes(s){
   const f=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,' '),C=34,R=[];
@@ -406,7 +406,7 @@ function renderDash(){
   $('hT').dataset.m=tot;$('kN').textContent=cnt;$('kA').dataset.m=cnt?Math.round(tot/cnt):0;
   data[7][6]=tot;data[30][29]=tot;
   const pm={...base.pay};nw.forEach(s=>{pm[s.pay]+=s.tot});
-  const col={'Espèces':'var(--blue)','Flooz':'var(--yellow)','T-Money':'#f97316'};
+  const col={'Espèces':'var(--blue)','Mobile Money':'var(--yellow)','Carte bancaire':'#f97316'};
   $('pbar').innerHTML=Object.keys(pm).map(k=>`<i style='width:${tot?pm[k]/tot*100:0}%;background:${col[k]}'></i>`).join('');
   $('pleg').innerHTML=Object.keys(pm).map(k=>`<span><i class='sw' style='background:${col[k]}'></i>${k} <b>${Math.round(tot?pm[k]/tot*100:0)} %</b></span>`).join('');
   const u={...base.u};nw.forEach(s=>s.items.forEach(i=>{u[i.id]=(u[i.id]||0)+i.q}));
@@ -429,7 +429,7 @@ const BUY={1:650,2:1250,3:2000,4:450,5:180,6:1850},hist=[];
 const clients=[{n:'Client de passage'},{n:'Mme Amavi',tel:'90 12 34 56'},{n:'Ets Kokou',tel:'91 22 33 44'}];
 const unpaid=[{no:'FAC-0098',cl:'Ets Kokou',tot:75000,st:'Impayée',tg:'warn'},{no:'FAC-0091',cl:'Boutique Mawuli',tot:42000,st:'En retard',tg:'bad'}];
 const PL=[['Découverte',3000,'1 utilisateur · 1 magasin · 200 produits'],['Professionnel',5000,'3 utilisateurs · 2 magasins · produits illimités'],['Business',9000,'10 utilisateurs · 5 magasins · rapports avancés'],['Enterprise',15000,'Sur mesure · support prioritaire']];
-let plan='Professionnel',per='m',ap='Flooz',npo=false;
+let plan='Professionnel',per='m',ap='Mobile Money',npo=false;
 const nwS=()=>sales.filter(s=>!s.seed),mg=x=>x.p?Math.round((x.p-BUY[x.id])/x.p*100):0;
 const lowCard=()=>{const lo=P.filter(x=>x.s<=MIN[x.id]);if(!lo.length)return '';const ok=P.filter(x=>x.s>MIN[x.id]*2).sort((a,b)=>b.s-a.s).slice(0,3);return `<div class='card' style='border:2px solid var(--warn)'><h2>Bientôt en rupture</h2><ul class='list'>${lo.map(x=>{const q=Math.max(MIN[x.id]*3-x.s,5);return `<li><div class='grow'><b>${x.n}</b><span>${x.s<=0?'En rupture':'Plus que '+x.s+' en stock'} · commande conseillée : ${q} unités</span></div><button class='qb' data-in='${x.id}' data-q='${q}'>Recevoir +${q}</button></li>`}).join('')}</ul><p style='font-size:13px;color:var(--mute);margin:8px 0 0'>À proposer en attendant : ${ok.map(x=>x.n).join(', ')||'—'}.</p></div>`};
 function fillCl(sel){$('cl').replaceChildren(...clients.map(c=>new Option(c.n)));if(sel)$('cl').value=sel}
@@ -439,7 +439,7 @@ const VIEWS={
 stock:()=>`<div class='card'>${npo?`<h2>Nouveau produit</h2><input class='fld' id='np_n' placeholder='Nom du produit' style='margin-top:8px'><input class='fld' id='np_a' type='number' min='0' inputmode='numeric' placeholder='Prix d’achat (FCFA)' style='margin-top:8px'><input class='fld' id='np_v' type='number' min='1' inputmode='numeric' placeholder='Prix de vente (FCFA)' style='margin-top:8px'><input class='fld' id='np_s' type='number' min='0' inputmode='numeric' placeholder='Stock initial' style='margin-top:8px'><input class='fld' id='np_m' type='number' min='0' inputmode='numeric' placeholder='Seuil minimum d’alerte' style='margin-top:8px'><button class='cta' data-npsave='1'>Enregistrer le produit</button>`:"<button class='cta' data-np='1' style='margin:0'>+ Nouveau produit</button>"}</div>${lowCard()}<div class='card'><h2>Produits en stock</h2><ul class='list'>${P.map(x=>{const lo=x.s<=MIN[x.id];return `<li><span class='av'>${x.n[0]}</span><div class='grow'><b>${x.n}</b><span>${x.s} en stock · seuil ${MIN[x.id]}</span><div class='bar' style='margin-top:6px;height:6px'><i style='width:${Math.min(100,x.s/(MIN[x.id]*3)*100)}%;background:${lo?'var(--bad)':'var(--blue)'}'></i></div></div><span class='tag ${lo?'bad':'ok'}'>${lo?'Stock bas':'OK'}</span><button class='qb' data-in='${x.id}' aria-label='Entrée de stock +10 ${x.n}'>+10</button></li>`}).join('')}</ul></div>`,
 prix:()=>`<div class='card'><h2>Prix de vente</h2><ul class='list'>${P.map(x=>`<li><span class='av'>${x.n[0]}</span><div class='grow'><b>${x.n}</b><span>Achat ${fmt(BUY[x.id])} · marge ${mg(x)} %</span></div><input class='fld' type='number' min='1' inputmode='numeric' data-pr='${x.id}' value='${x.p}' style='width:110px' aria-label='Prix de vente ${x.n}'></li>`).join('')}</ul></div><div class='card'><h2>Historique des prix</h2><ul class='list'>${hist.length?hist.slice(0,6).map(h=>`<li><div class='grow'><b>${h.n}</b><span>${fmt(h.o)} → ${fmt(h.w)} FCFA</span></div></li>`).join(''):"<li><span style='color:var(--mute)'>Aucune modification. Les nouveaux prix s’appliquent aux prochaines ventes ; les factures émises gardent leur prix.</span></li>"}</ul></div>`,
 factures:()=>{const all=[...sales,...arch].map(s=>({...s,st:'Payée',tg:'ok'})).concat(unpaid),t=all.reduce((a,s)=>a+s.tot,0),r=unpaid.reduce((a,s)=>a+s.tot,0);return `<div class='card'><div class='tr'><span>Total facturé</span><b>${fmt(t)} FCFA</b></div><div class='tr'><span>Reste à encaisser</span><b>${fmt(r)} FCFA</b></div></div><div class='card'><ul class='list'>${all.map(s=>`<li><div class='grow'><b>${s.no} · ${s.cl}</b><span>${fmt(s.tot)} FCFA</span></div><span class='tag ${s.tg}'>${s.st}</span>${s.items?`<button class='qb' data-pdf='${s.no}'>PDF</button>`:''}</li>`).join('')}</ul></div>`},
-abonnement:()=>`<div class='card'><div class='seg' style='width:fit-content'><button data-per='m' aria-pressed='${per==='m'}'>Mensuel</button><button data-per='a' aria-pressed='${per==='a'}'>Annuel · 2 mois offerts</button></div><div class='pl'>${PL.map(p=>`<button class='pb' data-plan='${p[0]}' style='${p[0]===plan?'border-color:var(--blue)':''}'><b>${p[0]}</b><b>${fmt(per==='a'?p[1]*10:p[1])} FCFA <small>/ ${per==='a'?'an':'mois'}</small></b><span>${p[2]}</span></button>`).join('')}</div><div class='fl'>Moyen de paiement</div><div class='pm'><button data-ap='Flooz' aria-pressed='${ap==='Flooz'}'>Flooz</button><button data-ap='T-Money' aria-pressed='${ap==='T-Money'}'>T-Money</button></div><button class='cta' data-pay='1'>Payer ${fmt((PL.find(p=>p[0]===plan)[1])*(per==='a'?10:1))} FCFA</button><p style='color:var(--mute);font-size:12px'>Tarifs de démonstration à confirmer. L’abonnement ne sera activé qu’après vérification du paiement côté serveur.</p></div>`,
+abonnement:()=>`<div class='card'><div class='seg' style='width:fit-content'><button data-per='m' aria-pressed='${per==='m'}'>Mensuel</button><button data-per='a' aria-pressed='${per==='a'}'>Annuel · 2 mois offerts</button></div><div class='pl'>${PL.map(p=>`<button class='pb' data-plan='${p[0]}' style='${p[0]===plan?'border-color:var(--blue)':''}'><b>${p[0]}</b><b>${fmt(per==='a'?p[1]*10:p[1])} FCFA <small>/ ${per==='a'?'an':'mois'}</small></b><span>${p[2]}</span></button>`).join('')}</div><div class='fl'>Moyen de paiement</div><div class='pm'><button data-ap='Mobile Money' aria-pressed='${ap==='Mobile Money'}'>Mobile Money</button><button data-ap='Carte bancaire' aria-pressed='${ap==='Carte bancaire'}'>Carte bancaire</button></div><button class='cta' data-pay='1'>Payer ${fmt((PL.find(p=>p[0]===plan)[1])*(per==='a'?10:1))} FCFA</button><p style='color:var(--mute);font-size:12px'>Tarifs de démonstration à confirmer. L’abonnement ne sera activé qu’après vérification du paiement côté serveur.</p></div>`,
 rapports:()=>{const nw=nwS(),tot=base.tot+nw.reduce((a,s)=>a+s.tot,0),n=base.n+nw.length,u={...base.u};nw.forEach(s=>s.items.forEach(i=>{u[i.id]=(u[i.id]||0)+i.q}));const mx=Math.max(1,...Object.values(u));return `<div class='card'><div class='tr'><span>Chiffre d’affaires du jour</span><b>${fmt(tot)} FCFA</b></div><div class='tr'><span>Nombre de ventes</span><b>${n}</b></div><div class='tr'><span>Panier moyen</span><b>${fmt(n?Math.round(tot/n):0)} FCFA</b></div></div><div class='card'><h2>Produits les plus vendus</h2><ul class='list'>${Object.keys(u).sort((a,b)=>u[b]-u[a]).map(i=>`<li><div class='grow'><b>${P.find(y=>y.id==i).n}</b><div class='bar' style='margin-top:6px'><i style='width:${u[i]/mx*100}%;background:var(--blue)'></i></div></div><b>${u[i]}</b></li>`).join('')}</ul></div>`},
 plus:()=>`<div class='card'><ul class='list'>${[['prix','Prix des produits','Achat, vente et historique'],['factures','Facturation','Factures et reçus PDF'],['abonnement','Abonnement','Formules et paiement Mobile Money'],['clients','Clients','Carnet de clients']].map(x=>`<li><button class='lk' data-go='${x[0]}'><div class='grow'><b>${x[1]}</b><span>${x[2]}</span></div><span>›</span></button></li>`).join('')}${['Fournisseurs et achats','Journal d’audit','Paramètres de l’entreprise'].map(x=>`<li><button class='lk' data-soon2='${x}'><div class='grow'><b>${x}</b></div><span>›</span></button></li>`).join('')}</ul></div>`,
 clients:()=>`<div class='card'><h2>Nouveau client</h2><input class='fld' id='cn2' placeholder='Nom du client' style='margin-top:8px'><input class='fld' id='ct2' type='tel' placeholder='Téléphone (facultatif)' style='margin-top:8px'><button class='cta' data-nc='1'>Enregistrer</button></div><div class='card'><ul class='list'>${clients.map(c=>{const m=sales.filter(s=>s.cl===c.n);return `<li><span class='av'>${E(c.n[0])}</span><div class='grow'><b>${E(c.n)}</b><span>${E(c.tel||'Sans téléphone')} · ${m.length} achat${m.length>1?'s':''}</span></div></li>`}).join('')}</ul></div>`
@@ -458,7 +458,7 @@ $('c2').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.da
   else if(d.per){per=d.per;screen('abonnement')}
   else if(d.plan){plan=d.plan;screen('abonnement')}
   else if(d.ap){ap=d.ap;screen('abonnement')}
-  else if(d.pay)say('Demande '+ap+' envoyée à PayGate : activation après confirmation du serveur')
+  else if(d.pay)say('Demande '+ap+' envoyée : activation après confirmation du serveur')
   else if(d.pdf)saveReceipt([...sales,...arch].find(s=>s.no===d.pdf));
   else if(d.nc){const n=$('cn2').value.replace(/[<>&"']/g,'').trim();if(!n){say('Saisissez le nom du client');return}clients.push({n,tel:$('ct2').value.replace(/[<>&"']/g,'').trim()});fillCl();say('Client ajouté ✓');screen('clients')}
 };
@@ -471,11 +471,11 @@ const today=()=>new Date().toLocaleDateString('fr-FR');
 function dayStats(){const nw=nwS(),pm={...base.pay};nw.forEach(s=>{pm[s.pay]+=s.tot});return{tot:base.tot+nw.reduce((a,s)=>a+s.tot,0),n:base.n+nw.length,pm}}
 function askClose(auto){const d=dayStats(),low=P.filter(x=>x.s<=MIN[x.id]);
   $('cdt').textContent=auto?'Nouvelle journée détectée':'Clôturer la journée';
-  $('cdb').innerHTML=(auto?`Nous sommes le <b>${today()}</b>, mais les ventes du <b>${day}</b> sont encore ouvertes.<br>`:'')+`Ventes du ${day} : <b>${d.n}</b><br>Total encaissé : <b>${fmt(d.tot)} FCFA</b><br>Espèces ${fmt(d.pm['Espèces'])} · Flooz ${fmt(d.pm['Flooz'])} · T-Money ${fmt(d.pm['T-Money'])}`+(low.length?`<br>À réapprovisionner : ${low.map(x=>x.n).join(', ')}`:'')+`<br><br>Clôturer cette journée et ouvrir celle du ${today()} ? Le tableau de bord repartira à 0 FCFA.`;
+  $('cdb').innerHTML=(auto?`Nous sommes le <b>${today()}</b>, mais les ventes du <b>${day}</b> sont encore ouvertes.<br>`:'')+`Ventes du ${day} : <b>${d.n}</b><br>Total encaissé : <b>${fmt(d.tot)} FCFA</b><br>Espèces ${fmt(d.pm['Espèces'])} · Mobile Money ${fmt(d.pm['Mobile Money'])} · Carte bancaire ${fmt(d.pm['Carte bancaire'])}`+(low.length?`<br>À réapprovisionner : ${low.map(x=>x.n).join(', ')}`:'')+`<br><br>Clôturer cette journée et ouvrir celle du ${today()} ? Le tableau de bord repartira à 0 FCFA.`;
   $('cdo').hidden=false}
 function closeDay(){const d=dayStats();
   closed.unshift({date:day,tot:d.tot,n:d.n,by:ROLE,at:new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})});
-  arch.push(...sales.filter(s=>!s.seed));sales.length=0;base.tot=0;base.n=0;base.u={};base.pay={'Espèces':0,'Flooz':0,'T-Money':0};
+  arch.push(...sales.filter(s=>!s.seed));sales.length=0;base.tot=0;base.n=0;base.u={};base.pay={'Espèces':0,'Mobile Money':0,'Carte bancaire':0};
   data[7]=[...data[7].slice(1),0];data[30]=[...data[30].slice(1),0];day=today();
   $('cdo').hidden=true;say('Journée clôturée · nouvelle journée ouverte ✓');renderDash();render()}
 $('closeDay').hidden=!['Propriétaire','Administrateur','Gestionnaire'].includes(ROLE);

@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS public.sale_items (
 );
 
 -- ========================================================
--- 11. ABONNEMENTS SAAS & PAYGATE (SUBSCRIPTIONS)
+-- 11. ABONNEMENTS SAAS & PAIEMENTS (SUBSCRIPTIONS)
 -- ========================================================
 CREATE TABLE IF NOT EXISTS public.subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS public.subscriptions (
     status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'expire', 'en_attente', 'annule')),
     trial_ends_at TIMESTAMPTZ,
     current_period_ends_at TIMESTAMPTZ,
-    paygate_tx_reference TEXT,
+    tx_reference TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

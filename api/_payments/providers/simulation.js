@@ -1,50 +1,61 @@
 import crypto from 'node:crypto';
 
 /**
- * Fournisseur de simulation — strictement réservé au développement local.
+ * Faux fournisseur « simulation » pour tester tout le parcours d'abonnement en développement local.
+ * Strictement interdit en production par getPaymentProvider().
  */
 export const simulationProvider = {
   name: 'simulation',
 
-  async createPayment({ reference, amountDecimal, currency, appUrl }) {
-    const simSessionId = `sim_${crypto.randomUUID()}`;
+  /**
+   * @param {{ plan: object, durationMonths: number, amountDecimal: string, amountNumber: number, currency: string, paymentMethod: string, user: object, reference: string, appUrl: string }} params
+   * @returns {Promise<{ transactionId: string, sessionId: string, paymentUrl: string, provider: string, status: string }>}
+   */
+  async createPayment({ reference, appUrl }) {
+    const transactionId = `SIM-TX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const sessionId = `sim_sess_${crypto.randomUUID()}`;
     const base = (appUrl || '').replace(/\/+$/, '');
-    const checkoutUrl = `${base}/?payment_ref=${encodeURIComponent(reference)}&sim_session=${encodeURIComponent(simSessionId)}`;
+    const paymentUrl = `${base}/?payment_ref=${encodeURIComponent(reference)}&sim_tx=${encodeURIComponent(transactionId)}`;
 
     return {
       provider: 'simulation',
-      providerSessionId: simSessionId,
-      providerTxId: null,
-      checkoutUrl,
-      status: 'en_attente',
-      amountDecimal,
-      currency
+      transactionId,
+      sessionId,
+      paymentUrl,
+      status: 'en_attente'
     };
   },
 
-  async verifyPayment({ payment, queryOutcome }) {
+  /**
+   * @param {{ transactionId?: string, sessionId?: string, payment?: object, queryOutcome?: string }} params
+   */
+  async verifyPayment({ transactionId, payment, queryOutcome }) {
+    const txId = transactionId || payment?.provider_tx_id || `SIM-TX-${payment?.reference || 'TEST'}`;
+
     if (queryOutcome === 'echoue') {
       return {
         status: 'echoue',
-        providerTxId: payment?.provider_tx_id || `sim_tx_${payment?.reference || 'fail'}`,
+        transactionId: txId,
         chargedAmount: null,
         netAmount: null,
         currency: payment?.currency || 'XOF'
       };
     }
+
     if (queryOutcome === 'annule') {
       return {
         status: 'annule',
-        providerTxId: payment?.provider_tx_id || null,
+        transactionId: txId,
         chargedAmount: null,
         netAmount: null,
         currency: payment?.currency || 'XOF'
       };
     }
+
     if (queryOutcome === 'en_attente') {
       return {
         status: 'en_attente',
-        providerTxId: payment?.provider_tx_id || null,
+        transactionId: txId,
         chargedAmount: null,
         netAmount: null,
         currency: payment?.currency || 'XOF'
@@ -54,7 +65,7 @@ export const simulationProvider = {
     const expected = Number(payment?.expected_amount || 0);
     return {
       status: 'reussi',
-      providerTxId: payment?.provider_tx_id || `sim_tx_${payment?.reference || crypto.randomUUID()}`,
+      transactionId: txId,
       chargedAmount: expected,
       netAmount: expected,
       currency: payment?.currency || 'XOF'
@@ -63,14 +74,19 @@ export const simulationProvider = {
 
   async handleWebhook({ rawBody }) {
     const parsed = JSON.parse(rawBody.toString('utf8'));
+    const statusMap = {
+      'transaction.success': 'reussi',
+      'transaction.failed': 'echoue',
+      'transaction.cancelled': 'annule'
+    };
+
     return {
       valid: true,
       eventType: parsed?.event || 'transaction.success',
       eventKey: parsed?.data?.id || `sim_${Date.now()}`,
       reference: parsed?.data?.reference || null,
-      providerSessionId: parsed?.data?.checkout_session_id || null,
-      providerTxId: parsed?.data?.id || null,
-      status: parsed?.event === 'transaction.failed' ? 'echoue' : 'reussi',
+      transactionId: parsed?.data?.id || null,
+      status: statusMap[parsed?.event] || 'reussi',
       chargedAmount: parsed?.data?.charged ? Number(parsed.data.charged) : null,
       netAmount: parsed?.data?.net_amount ? Number(parsed.data.net_amount) : null,
       currency: parsed?.data?.currency || 'XOF'

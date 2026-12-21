@@ -119,7 +119,7 @@ export default function StockPilotApp() {
     { product: products[0], quantity: 2 },
     { product: products[1], quantity: 3 },
   ]);
-  const [selectedPayment, setSelectedPayment] = useState<"FLOOZ" | "TMONEY" | "ESPECES">("FLOOZ");
+  const [selectedPayment, setSelectedPayment] = useState<"MOBILE_MONEY" | "CARTE" | "ESPECES">("MOBILE_MONEY");
   const [customerName, setCustomerName] = useState("Client Comptoir");
   const [customerPhone, setCustomerPhone] = useState("+228 90 00 11 22");
   const [searchProduct, setSearchProduct] = useState("");
@@ -142,7 +142,7 @@ export default function StockPilotApp() {
       total: 196000,
       paid: 196000,
       status: "Payée",
-      paymentMethod: "Flooz (Moov Africa)",
+      paymentMethod: "Mobile Money",
     },
     {
       id: "FAC-0002",
@@ -158,7 +158,7 @@ export default function StockPilotApp() {
       total: 338000,
       paid: 150000,
       status: "Partielle",
-      paymentMethod: "T-Money (Togocom)",
+      paymentMethod: "Carte bancaire",
     },
   ]);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(invoices[0]);
@@ -288,7 +288,7 @@ export default function StockPilotApp() {
       total: cartTotal,
       paid: cartTotal,
       status: "Payée",
-      paymentMethod: selectedPayment === "FLOOZ" ? "Flooz (Moov Africa)" : selectedPayment === "TMONEY" ? "T-Money (Togocom)" : "Espèces",
+      paymentMethod: selectedPayment === "MOBILE_MONEY" ? "Mobile Money" : selectedPayment === "CARTE" ? "Carte bancaire" : "Espèces",
     };
 
     setInvoices([newInvoice, ...invoices]);
@@ -317,7 +317,7 @@ export default function StockPilotApp() {
       target: "Boutiques & commerces en croissance",
       monthlyPrice: 5000,
       yearlyPrice: 50000,
-      features: ["3 utilisateurs", "2 magasins", "Produits illimités", "PayGate (Flooz / T-Money)", "Historique des prix", "Support prioritaire"],
+      features: ["3 utilisateurs", "2 magasins", "Produits illimités", "Paiement Mobile Money", "Historique des prix", "Support prioritaire"],
       badge: "Recommandé",
     },
     {
@@ -326,7 +326,7 @@ export default function StockPilotApp() {
       target: "PME & distributeurs multi-magasins",
       monthlyPrice: 9000,
       yearlyPrice: 90000,
-      features: ["10 utilisateurs", "5 magasins", "Multi-caisses", "Rapports avancés & exports", "API PayGate dédiée", "Gestion des rôles fins"],
+      features: ["10 utilisateurs", "5 magasins", "Multi-caisses", "Rapports avancés & exports", "Paiement sécurisé dédié", "Gestion des rôles fins"],
     },
     {
       id: "enterprise",
@@ -763,34 +763,34 @@ export default function StockPilotApp() {
                   )}
                 </div>
 
-                {/* Modes de paiement (Cahier des charges : Espèces, Flooz, T-Money) */}
+                {/* Modes de paiement génériques */}
                 <div className="pt-3 border-t border-slate-100 space-y-2">
                   <span className="text-xs font-bold text-[#17213D] block">Mode de Règlement</span>
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
-                      onClick={() => setSelectedPayment("FLOOZ")}
+                      onClick={() => setSelectedPayment("MOBILE_MONEY")}
                       className={`p-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-1 transition ${
-                        selectedPayment === "FLOOZ"
+                        selectedPayment === "MOBILE_MONEY"
                           ? "bg-blue-50 border-[#1717F5] text-[#1717F5] shadow-sm ring-1 ring-[#1717F5]"
                           : "border-slate-200 text-[#667085] hover:bg-slate-50"
                       }`}
                     >
                       <Smartphone className="w-4 h-4 text-[#1717F5]" />
-                      <span>Moov Flooz</span>
+                      <span>Mobile Money</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => setSelectedPayment("TMONEY")}
+                      onClick={() => setSelectedPayment("CARTE")}
                       className={`p-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-1 transition ${
-                        selectedPayment === "TMONEY"
+                        selectedPayment === "CARTE"
                           ? "bg-amber-50 border-amber-500 text-amber-800 shadow-sm ring-1 ring-amber-500"
                           : "border-slate-200 text-[#667085] hover:bg-slate-50"
                       }`}
                     >
-                      <Smartphone className="w-4 h-4 text-amber-600" />
-                      <span>T-Money</span>
+                      <CreditCard className="w-4 h-4 text-amber-600" />
+                      <span>Carte bancaire</span>
                     </button>
 
                     <button
@@ -1203,7 +1203,7 @@ export default function StockPilotApp() {
                 Choisissez votre Formule StockPilot
               </h2>
               <p className="text-xs sm:text-sm text-[#667085] max-w-lg mx-auto">
-                SaaS professionnel conçu pour le Togo et l'Afrique francophone. Paiements faciles par Flooz ou T-Money.
+                SaaS professionnel conçu pour le Togo et l'Afrique francophone. Paiements faciles par Mobile Money.
               </p>
 
               {/* Sélecteur Mensuel / Annuel (avec 2 mois offerts comme sur la maquette page 9) */}
@@ -1283,17 +1283,17 @@ export default function StockPilotApp() {
               })}
             </div>
 
-            {/* Paiement Mobile Money via PayGate Togo (Flooz & T-Money) */}
+            {/* Paiement sécurisé Mobile Money */}
             <div className="bg-gradient-to-r from-[#1717F5] to-blue-900 text-white p-6 rounded-2xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <span className="text-xs font-bold uppercase text-[#FFD400]">Passerelle Nationale Intégrée</span>
-                <h3 className="text-lg font-bold">Payer avec PayGate Togo (Flooz & T-Money)</h3>
+                <h3 className="text-lg font-bold">Payer par Mobile Money</h3>
                 <p className="text-xs text-blue-100 max-w-xl">
                   Confirmation automatique par webhook serveur. Activation immédiate de votre abonnement sans carte bancaire requise.
                 </p>
               </div>
               <button
-                onClick={() => alert(`Abonnement ${selectedPlan.toUpperCase()} validé avec succès via PayGate Togo !`)}
+                onClick={() => alert(`Abonnement ${selectedPlan.toUpperCase()} validé avec succès !`)}
                 className="px-6 py-3 rounded-xl bg-[#FFD400] hover:bg-amber-400 text-[#17213D] font-black text-xs transition shadow-md whitespace-nowrap self-start sm:self-auto"
               >
                 Valider l'abonnement en FCFA

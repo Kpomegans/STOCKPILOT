@@ -28,7 +28,7 @@ Le projet doit impérativement être développé dans cet ordre chronologique :
 9. **Achats et ventes** (Prise de commande, encaissement, acomptes, validation transactionnelle).
 10. **Facturation PDF** (Génération de factures conformes, avoirs, téléchargement et impression).
 11. **Abonnements SaaS** (Formules Découverte/Pro/Business/Enterprise, 30 jours d'essai gratuit).
-12. **PayGate** (Intégration Flooz et T-Money, sécurisation des webhooks côté serveur).
+12. **Paiements sécurisés** (Intégration côté serveur, sécurisation des webhooks).
 13. **Statistiques et Tableaux de bord** (Graphiques Recharts, chiffre d'affaires, marges réelles, rotation de stock).
 14. **Administration SaaS** (Super-admin plateforme, gestion globale des entreprises et abonnements).
 15. **Intelligence Artificielle** (Prévisions de réapprovisionnement, détection des tendances de vente, suggestions intelligentes).

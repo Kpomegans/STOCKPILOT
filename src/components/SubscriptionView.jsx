@@ -11,18 +11,34 @@ import {
   Copy,
   Smartphone,
   CreditCard,
-  Lock
+  Lock,
+  Wallet
 } from 'lucide-react';
 import {
-  SUBSCRIPTION_PLANS,
-  SUBSCRIPTION_DURATIONS,
-  getPlanById,
-  getDurationByMonths,
-  computePlanDisplayTotal,
-  formatDateFr
-} from '../lib/subscriptionPlans';
+  TRIAL_DAYS,
+  PLAN_LIST,
+  DURATION_LIST,
+  GENERIC_PAYMENT_METHODS,
+  getPlanConfig,
+  getDurationConfig,
+  computePlanPricing
+} from '../../plans.config.js';
+import { validatePlanDowngrade } from '../lib/subscriptionGate.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('fr-FR');
+
+function formatDateFr(isoDate) {
+  if (!isoDate) return '—';
+  try {
+    return new Date(isoDate).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric'
+    });
+  } catch {
+    return String(isoDate);
+  }
+}
 
 const STATUS_BADGES = {
   reussi: { label: 'Réussi', bg: 'rgba(16, 185, 129, 0.14)', color: '#059669' },
@@ -37,7 +53,9 @@ export default function SubscriptionView({
   companyName,
   subscription,
   payments,
+  currentUsage,
   initialPlan = null,
+  initialStep = 'plans',
   pendingReturnRef,
   onClearPendingReturnRef,
   onSubscriptionUpdated,
@@ -46,18 +64,20 @@ export default function SubscriptionView({
   const userId = session?.user?.id || 'guest';
   const pendingStorageKey = `sp_u_${userId}_pending_payment`;
 
-  // Étapes internes : 'plans' | 'summary' | 'result'
-  const [step, setStep] = useState(initialPlan ? 'summary' : 'plans');
-  const [selectedPlan, setSelectedPlan] = useState(
+  const resolvedDefaultPlan =
     initialPlan ||
-      (subscription?.plan && ['starter', 'pro', 'business'].includes(subscription.plan)
-        ? subscription.plan
-        : 'pro')
-  );
-  const [selectedMonths, setSelectedMonths] = useState(1);
-  const [phoneInput, setPhoneInput] = useState(session?.user?.user_metadata?.phone || '');
+    (subscription?.plan && ['starter', 'pro', 'business'].includes(subscription.plan)
+      ? subscription.plan
+      : 'pro');
+
+  // Étapes internes : 'plans' | 'summary' | 'result'
+  const [step, setStep] = useState(initialPlan && initialStep === 'summary' ? 'summary' : 'plans');
+  const [selectedPlan, setSelectedPlan] = useState(resolvedDefaultPlan);
+  const [selectedDuration, setSelectedDuration] = useState('mensuel');
+  const [selectedMethod, setSelectedMethod] = useState('Mobile Money');
   const [creatingPayment, setCreatingPayment] = useState(false);
   const [payError, setPayError] = useState('');
+  const [planChoiceError, setPlanChoiceError] = useState('');
 
   // État vérification / résultat
   const [verifying, setVerifying] = useState(false);
@@ -105,8 +125,10 @@ export default function SubscriptionView({
         ref: paymentRefObj.reference
       });
       if (paymentRefObj.sessionId) params.set('sessionId', paymentRefObj.sessionId);
+      if (paymentRefObj.transactionId) params.set('transactionId', paymentRefObj.transactionId);
       if (paymentRefObj.plan) params.set('plan', paymentRefObj.plan);
       if (paymentRefObj.durationMonths) params.set('durationMonths', String(paymentRefObj.durationMonths));
+      if (paymentRefObj.paymentMethod) params.set('paymentMethod', paymentRefObj.paymentMethod);
       if (simOutcome) params.set('simOutcome', simOutcome);
 
       const res = await fetch(`/api/payments/verify?${params.toString()}`, {
@@ -180,7 +202,7 @@ export default function SubscriptionView({
     }, 3000);
   };
 
-  // Reprise automatique au retour de redirection ou si l'app avait été fermée pendant le paiement
+  // Reprise automatique au retour de paiement ou réouverture de l'app
   useEffect(() => {
     const saved = readSavedPendingPayment();
     const targetRef = pendingReturnRef || saved?.reference;
@@ -188,7 +210,12 @@ export default function SubscriptionView({
 
     const targetObj = saved && saved.reference === targetRef
       ? saved
-      : { reference: targetRef, plan: selectedPlan, durationMonths: selectedMonths };
+      : {
+          reference: targetRef,
+          plan: selectedPlan,
+          durationMonths: getDurationConfig(selectedDuration).months,
+          paymentMethod: selectedMethod
+        };
 
     setActivePayment(targetObj);
     setStep('result');
@@ -199,7 +226,7 @@ export default function SubscriptionView({
     });
 
     verifyTransactionOnce(targetObj).then((res) => {
-      if (res && res.status === 'en_attente') {
+      if (res && res.status === 'en_attente' && targetObj.provider !== 'simulation') {
         startAutoPolling(targetObj);
       }
     });
@@ -209,9 +236,42 @@ export default function SubscriptionView({
     }
   }, [pendingReturnRef, session?.access_token]);
 
-  const handleChoosePlan = (planId) => {
-    setSelectedPlan(planId);
+  const handleChoosePlan = async (planId) => {
+    setPlanChoiceError('');
     setPayError('');
+
+    const currentPlanRank =
+      subscription?.state === 'actif' ? getPlanConfig(subscription.plan).rank : 0;
+    const targetPlan = getPlanConfig(planId);
+
+    // En cas de baisse de plan sur un abonnement actif, vérifier les limites avant d'accepter
+    if (subscription?.state === 'actif' && targetPlan.rank < currentPlanRank) {
+      const localCheck = validatePlanDowngrade(planId, currentUsage);
+      if (!localCheck.allowed) {
+        setPlanChoiceError(localCheck.reason);
+        return;
+      }
+
+      if (session?.access_token) {
+        try {
+          const srvRes = await fetch('/api/subscription/validate-action', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.access_token}`
+            },
+            body: JSON.stringify({ targetPlanId: planId, currentUsage })
+          });
+          if (!srvRes.ok) {
+            const srvData = await srvRes.json().catch(() => ({}));
+            setPlanChoiceError(srvData?.reason || 'Votre utilisation actuelle dépasse les limites de ce plan.');
+            return;
+          }
+        } catch {}
+      }
+    }
+
+    setSelectedPlan(planId);
     setStep('summary');
   };
 
@@ -221,6 +281,7 @@ export default function SubscriptionView({
     setCreatingPayment(true);
 
     try {
+      const durationObj = getDurationConfig(selectedDuration);
       const res = await fetch('/api/payments/create', {
         method: 'POST',
         headers: {
@@ -229,14 +290,16 @@ export default function SubscriptionView({
         },
         body: JSON.stringify({
           plan: selectedPlan,
-          durationMonths: selectedMonths,
-          phone: phoneInput.trim()
+          duration: durationObj.id,
+          durationMonths: durationObj.months,
+          paymentMethod: selectedMethod,
+          currentUsage
         })
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.payment) {
-        setPayError(data?.error || 'Impossible de lancer le paiement sécurisé pour le moment.');
+        setPayError(data?.error || 'Impossible de préparer le paiement sécurisé pour le moment.');
         return;
       }
 
@@ -244,20 +307,19 @@ export default function SubscriptionView({
       savePendingPayment(paymentObj);
       setActivePayment(paymentObj);
 
-      // Si mode simulation local uniquement, rester sur l'écran résultat avec boutons de test
+      // En développement local avec le fournisseur « simulation », ouvrir l'écran de test
       if (paymentObj.provider === 'simulation') {
         setStep('result');
         setVerifyResult({
           status: 'en_attente',
-          message: 'Mode test local actif : choisissez un scénario de test ci-dessous.',
+          message: 'Environnement de simulation : choisissez un scénario de test pour valider le parcours.',
           payment: paymentObj
         });
         return;
       }
 
-      // Redirection vers la page de paiement sécurisée dans le même onglet
-      if (paymentObj.checkoutUrl) {
-        window.location.assign(paymentObj.checkoutUrl);
+      if (paymentObj.paymentUrl) {
+        window.location.assign(paymentObj.paymentUrl);
       } else {
         setPayError('Lien de paiement sécurisé indisponible.');
       }
@@ -269,19 +331,26 @@ export default function SubscriptionView({
   };
 
   const buildReceiptText = (p) => {
-    const planInfo = getPlanById(p.plan);
-    const durInfo = getDurationByMonths(p.duration_months || p.durationMonths || 1);
+    const planInfo = getPlanConfig(p.plan);
+    const durInfo = getDurationConfig(p.duration_months || p.durationMonths || 1);
+    const methodLabel = p.payment_method || p.paymentMethod || 'Mobile Money';
     const paidDate = formatDateFr(p.paid_at || p.paidAt || p.created_at || new Date().toISOString());
+    const periodEnd = p.endsAt || subscription?.endsAt;
+
     return [
-      `*REÇU D'ABONNEMENT STOCKPILOT*`,
+      `*REÇU DE PAIEMENT — STOCKPILOT*`,
       `Entreprise : ${companyName}`,
-      `Formule : ${planInfo.name} (${durInfo.label})`,
+      `Formule : ${planInfo.name}`,
+      `Durée : ${durInfo.label}`,
+      periodEnd ? `Valide jusqu'au : ${formatDateFr(periodEnd)}` : null,
       `Montant payé : ${fmt(p.expected_amount || p.amount)} FCFA`,
-      `Moyen : Paiement sécurisé Mobile Money`,
+      `Moyen de paiement : ${methodLabel}`,
       `Référence : ${p.reference}`,
       `Date : ${paidDate}`,
       `Statut : Paiement reçu ✓`
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   };
 
   const handleShareWhatsApp = (p) => {
@@ -294,40 +363,40 @@ export default function SubscriptionView({
       await navigator.clipboard.writeText(buildReceiptText(p));
       if (notify) notify('Reçu copié dans le presse-papiers ✓');
     } catch {
-      if (notify) notify('Impossible de copier automatiquement le reçu');
+      if (notify) notify('Impossible de copier le reçu automatiquement');
     }
   };
 
-  const activePlanObj = getPlanById(selectedPlan);
-  const activeDurationObj = getDurationByMonths(selectedMonths);
-  const computedTotal = computePlanDisplayTotal(selectedPlan, selectedMonths);
-  const currentSubRank = getPlanById(subscription?.plan)?.rank || 0;
+  const pricingPreview = computePlanPricing(selectedPlan, selectedDuration);
+  const currentSubPlanConfig = getPlanConfig(subscription?.plan);
+  const currentSubRank =
+    subscription?.state === 'actif' ? currentSubPlanConfig.rank : 0;
 
   const stateBannerConfig = {
     essai: {
-      title: `Essai gratuit actif · ${subscription?.daysRemaining ?? 30} jour(s) restant(s)`,
-      desc: `Profitez librement de toutes les fonctionnalités jusqu'au ${formatDateFr(subscription?.endsAt)}. Choisissez une formule ci-dessous avant la fin de l'essai.`,
-      bg: 'rgba(16, 185, 129, 0.08)',
-      border: 'rgba(16, 185, 129, 0.35)',
+      title: `Essai gratuit · ${subscription?.daysRemaining ?? TRIAL_DAYS} jour(s) restant(s)`,
+      desc: `Accès complet aux fonctionnalités Business ouvert jusqu'au ${formatDateFr(subscription?.endsAt)}, sans carte ni paiement.`,
+      bg: 'rgba(16, 185, 129, 0.09)',
+      border: 'rgba(16, 185, 129, 0.38)',
       color: '#059669'
     },
     actif: {
-      title: `Abonnement ${subscription?.planName || ''} actif`,
-      desc: `Valide jusqu'au ${formatDateFr(subscription?.endsAt)} (${subscription?.daysRemaining ?? 0} jour(s) restant(s)). Un renouvellement prolonge automatiquement cette date.`,
-      bg: 'rgba(59, 130, 246, 0.08)',
-      border: 'rgba(59, 130, 246, 0.35)',
-      color: 'var(--blue)'
+      title: `Plan ${subscription?.planName || ''} · Actif`,
+      desc: `Échéance le ${formatDateFr(subscription?.endsAt)} (${subscription?.daysRemaining ?? 0} jour(s) restant(s)).`,
+      bg: 'rgba(5, 74, 41, 0.08)',
+      border: 'rgba(5, 150, 105, 0.38)',
+      color: '#054a29'
     },
     grace: {
       title: `Période de grâce · ${subscription?.daysRemaining ?? 0} jour(s) restant(s)`,
-      desc: `Votre période a expiré le ${formatDateFr(subscription?.endsAt)}. Réglez votre abonnement avant le ${formatDateFr(subscription?.graceUntil)} pour éviter le passage en lecture seule.`,
-      bg: 'rgba(245, 158, 11, 0.1)',
-      border: 'rgba(245, 158, 11, 0.45)',
-      color: '#d97706'
+      desc: `Votre abonnement a expiré le ${formatDateFr(subscription?.endsAt)}. Renouvelez avant le ${formatDateFr(subscription?.graceUntil)} pour éviter le passage en lecture seule.`,
+      bg: 'rgba(245, 158, 11, 0.12)',
+      border: 'rgba(245, 158, 11, 0.5)',
+      color: '#b45309'
     },
     lecture_seule: {
-      title: 'Abonnement expiré · Mode lecture seule actif',
-      desc: 'Vos données restent conservées en sécurité, mais les nouvelles ventes et modifications de stock sont bloquées jusqu’au renouvellement.',
+      title: 'Mode lecture seule actif · Abonnement expiré',
+      desc: 'Vos données sont intactes : vous pouvez consulter et exporter, mais les nouvelles ventes et modifications sont bloquées jusqu’au renouvellement.',
       bg: 'rgba(239, 68, 68, 0.09)',
       border: 'rgba(239, 68, 68, 0.45)',
       color: '#dc2626'
@@ -336,7 +405,7 @@ export default function SubscriptionView({
 
   return (
     <main className="fullwidth-layout">
-      {/* 1. MON ABONNEMENT : CARTE STATUT */}
+      {/* 1. MON ABONNEMENT : RÉSUMÉ DU STATUT ACTUEL */}
       <div
         className="card"
         style={{
@@ -345,7 +414,7 @@ export default function SubscriptionView({
         }}
       >
         <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
             <span
               className="av"
               style={{ background: stateBannerConfig.color, color: '#fff', width: 42, height: 42 }}
@@ -353,151 +422,172 @@ export default function SubscriptionView({
               {subscription?.state === 'lecture_seule' ? <Lock size={20} /> : <Crown size={20} />}
             </span>
             <div>
-              <h2 style={{ margin: 0, color: stateBannerConfig.color, fontSize: 17 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4, color: stateBannerConfig.color }}>
+                Mon abonnement · {companyName}
+              </span>
+              <h2 style={{ margin: '2px 0 0', color: 'var(--ink)', fontSize: 17 }}>
                 {stateBannerConfig.title}
               </h2>
-              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink)', lineHeight: 1.5 }}>
+              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)', lineHeight: 1.45 }}>
                 {stateBannerConfig.desc}
               </p>
             </div>
           </div>
-          {step !== 'plans' && (
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {subscription?.state === 'actif' && (
+              <button
+                type="button"
+                className="cta"
+                style={{ width: 'auto', margin: 0, padding: '10px 16px', fontSize: 13, background: '#054a29' }}
+                onClick={() => handleChoosePlan(getPlanConfig(subscription.plan).id)}
+              >
+                Renouveler
+              </button>
+            )}
             <button
               type="button"
               className="qb"
               onClick={() => {
                 stopPolling();
+                setPlanChoiceError('');
                 setStep('plans');
               }}
               style={{ display: 'flex', alignItems: 'center', gap: 6 }}
             >
-              <ArrowLeft size={15} />
-              <span>Voir tous les plans</span>
+              {step !== 'plans' && <ArrowLeft size={15} />}
+              <span>{step === 'plans' ? 'Changer de plan' : 'Voir tous les plans'}</span>
             </button>
-          )}
+          </div>
         </div>
       </div>
 
-      {/* 2. ÉTAPE A : CHOIX DU PLAN ET DE LA DURÉE */}
+      {/* 2. PAGE « CHOISIR MON PLAN » */}
       {step === 'plans' && (
-        <>
-          <div className="card" style={{ marginTop: 14 }}>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Formules d'abonnement StockPilot</h2>
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)' }}>
-                  Entreprise : <b>{companyName}</b> · Paiement Mobile Money sécurisé en FCFA
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {SUBSCRIPTION_DURATIONS.map((d) => {
-                  const active = selectedMonths === d.months;
-                  return (
-                    <button
-                      key={d.months}
-                      type="button"
-                      className="qb"
-                      onClick={() => setSelectedMonths(d.months)}
-                      style={{
-                        background: active ? 'var(--blue)' : 'var(--bg)',
-                        color: active ? '#fff' : 'var(--ink)',
-                        padding: '8px 12px',
-                        fontSize: 12
-                      }}
-                    >
-                      {d.label}
-                      {d.months === 12 ? ' · -17 %' : ''}
-                    </button>
-                  );
-                })}
-              </div>
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Choisir mon plan</h2>
+              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)' }}>
+                Tarifs transparents en FCFA · Sans engagement caché
+              </p>
             </div>
 
-            <div className="sub-plans-grid" style={{ marginTop: 16 }}>
-              {SUBSCRIPTION_PLANS.map((plan) => {
-                const total = computePlanDisplayTotal(plan.id, selectedMonths);
-                const isCurrentActive =
-                  subscription?.state === 'actif' && subscription?.plan === plan.id;
-                const isUpgrade =
-                  subscription?.state === 'actif' && plan.rank > currentSubRank;
-
-                let ctaLabel = `Choisir ${plan.name}`;
-                if (isCurrentActive) ctaLabel = `Renouveler ${plan.name}`;
-                else if (isUpgrade) ctaLabel = `Passer au plan ${plan.name}`;
-
-                return (
-                  <div
-                    key={plan.id}
-                    className={`sub-plan-card ${plan.badge ? 'recommended' : ''}`}
-                  >
-                    {plan.badge && (
-                      <span className="sub-plan-badge">{plan.badge}</span>
-                    )}
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <h3 style={{ margin: 0, fontSize: 18 }}>{plan.name}</h3>
-                        {isCurrentActive && (
-                          <span className="tag ok" style={{ fontSize: 11 }}>Actif</span>
-                        )}
-                      </div>
-                      <p style={{ margin: '4px 0 12px', fontSize: 12, color: 'var(--mute)' }}>
-                        {plan.target}
-                      </p>
-
-                      <div className="sub-plan-price">
-                        <b>{fmt(total)} FCFA</b>
-                        <span>
-                          / {selectedMonths === 1 ? 'mois' : `${selectedMonths} mois`}
-                        </span>
-                      </div>
-                      <p style={{ margin: '2px 0 14px', fontSize: 11, color: 'var(--mute)' }}>
-                        {selectedMonths === 12
-                          ? `${fmt(plan.monthlyPrice)} FCFA/mois · 2 mois offerts`
-                          : `Soit ${fmt(plan.monthlyPrice)} FCFA / mois`}
-                      </p>
-
-                      <ul className="sub-plan-features">
-                        {plan.features.map((feat, idx) => (
-                          <li key={idx}>
-                            <CheckCircle2 size={15} style={{ color: '#059669', flexShrink: 0 }} />
-                            <span>{feat}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="cta"
-                      onClick={() => handleChoosePlan(plan.id)}
-                      style={{
-                        marginTop: 16,
-                        background: plan.badge
-                          ? 'linear-gradient(135deg, #054a29, #097341)'
-                          : 'var(--blue)'
-                      }}
-                    >
-                      {ctaLabel}
-                    </button>
-                  </div>
-                );
-              })}
+            {/* Switch Mensuel / Trimestriel / Annuel */}
+            <div className="seg" role="group" aria-label="Durée d’abonnement" style={{ flexWrap: 'wrap' }}>
+              {DURATION_LIST.map((dur) => (
+                <button
+                  key={dur.id}
+                  type="button"
+                  aria-pressed={selectedDuration === dur.id}
+                  onClick={() => setSelectedDuration(dur.id)}
+                >
+                  {dur.label}
+                  {dur.badge ? ` (${dur.badge})` : ''}
+                </button>
+              ))}
             </div>
           </div>
-        </>
+
+          {planChoiceError && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                color: '#dc2626',
+                fontSize: 13,
+                fontWeight: 600
+              }}
+            >
+              {planChoiceError}
+            </div>
+          )}
+
+          <div className="sub-plans-grid" style={{ marginTop: 18 }}>
+            {PLAN_LIST.map((plan) => {
+              const pricing = computePlanPricing(plan.id, selectedDuration);
+              const isCurrentActive =
+                subscription?.state === 'actif' && subscription?.plan === plan.id;
+              const isUpgrade =
+                subscription?.state === 'actif' && plan.rank > currentSubRank;
+
+              let ctaLabel = 'Choisir ce plan';
+              if (isCurrentActive) ctaLabel = 'Renouveler ce plan';
+              else if (isUpgrade) ctaLabel = `Passer au plan ${plan.name}`;
+
+              return (
+                <div
+                  key={plan.id}
+                  className={`sub-plan-card ${plan.recommended ? 'recommended' : ''}`}
+                >
+                  {plan.badge && (
+                    <span className="sub-plan-badge">{plan.badge}</span>
+                  )}
+
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <h3 style={{ margin: 0, fontSize: 18 }}>{plan.name}</h3>
+                      {isCurrentActive && (
+                        <span className="tag ok" style={{ fontSize: 11 }}>Plan actuel</span>
+                      )}
+                    </div>
+                    <p style={{ margin: '4px 0 12px', fontSize: 12, color: 'var(--mute)' }}>
+                      {plan.target}
+                    </p>
+
+                    <div className="sub-plan-price">
+                      <b>{fmt(pricing.amountNumber)} FCFA</b>
+                      <span>
+                        / {pricing.duration.months === 1 ? 'mois' : `${pricing.duration.months} mois`}
+                      </span>
+                    </div>
+
+                    <p style={{ margin: '3px 0 14px', fontSize: 11, color: pricing.savings > 0 ? '#059669' : 'var(--mute)', fontWeight: pricing.savings > 0 ? 700 : 500 }}>
+                      {pricing.savings > 0
+                        ? `Économisez ${fmt(pricing.savings)} FCFA (${pricing.duration.badge})`
+                        : `Soit ${fmt(plan.monthlyPrice)} FCFA / mois`}
+                    </p>
+
+                    <ul className="sub-plan-features">
+                      {plan.highlights.map((feat, idx) => (
+                        <li key={idx}>
+                          <CheckCircle2 size={15} style={{ color: '#059669', flexShrink: 0 }} />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="cta"
+                    onClick={() => handleChoosePlan(plan.id)}
+                    style={{
+                      marginTop: 18,
+                      background: plan.recommended
+                        ? 'linear-gradient(135deg, #054a29, #097341)'
+                        : 'var(--blue)'
+                    }}
+                  >
+                    {ctaLabel}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
-      {/* 3. ÉTAPE B : RÉCAPITULATIF & BOUTON PAYER */}
+      {/* 3. ÉCRAN RÉCAPITULATIF DE PAIEMENT */}
       {step === 'summary' && (
         <div className="card" style={{ marginTop: 14, maxWidth: 560 }}>
           <div className="row" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: 0 }}>Récapitulatif de votre abonnement</h2>
-            <button
-              type="button"
-              className="qb"
-              onClick={() => setStep('plans')}
-            >
-              Modifier
+            <h2 style={{ margin: 0 }}>Récapitulatif de paiement</h2>
+            <button type="button" className="qb" onClick={() => setStep('plans')}>
+              Changer de plan
             </button>
           </div>
 
@@ -506,40 +596,67 @@ export default function SubscriptionView({
             <b>{companyName}</b>
           </div>
           <div className="tr">
-            <span>Formule choisie</span>
-            <b>{activePlanObj.name}</b>
+            <span>Plan sélectionné</span>
+            <b>{pricingPreview.plan.name}</b>
           </div>
           <div className="tr">
             <span>Durée</span>
-            <b>{activeDurationObj.label}</b>
+            <b>{pricingPreview.duration.label} ({pricingPreview.durationMonths} mois)</b>
           </div>
-          <div className="tr">
-            <span>Moyen de paiement</span>
-            <b>Mobile Money · Paiement sécurisé</b>
-          </div>
+          {pricingPreview.savings > 0 && (
+            <div className="tr">
+              <span>Avantage appliqué</span>
+              <b style={{ color: '#059669' }}>−{fmt(pricingPreview.savings)} FCFA ({pricingPreview.duration.badge})</b>
+            </div>
+          )}
           <div className="tr" style={{ fontSize: 16, borderTop: '1.5px solid var(--line)', paddingTop: 12 }}>
             <span>Total à payer</span>
-            <b style={{ color: '#059669' }}>{fmt(computedTotal)} FCFA</b>
+            <b style={{ color: '#059669' }}>{fmt(pricingPreview.amountNumber)} FCFA</b>
           </div>
 
           {subscription?.state === 'actif' && (
             <p style={{ fontSize: 12, color: 'var(--mute)', margin: '10px 0 0', lineHeight: 1.5 }}>
-              Votre abonnement actuel étant encore actif jusqu'au <b>{formatDateFr(subscription.endsAt)}</b>, la nouvelle période s'ajoutera automatiquement à la suite.
+              {pricingPreview.plan.rank > currentSubRank
+                ? 'Passage au plan supérieur : la nouvelle formule démarre immédiatement à la confirmation du paiement.'
+                : `Renouvellement : ${pricingPreview.durationMonths} mois s’ajouteront automatiquement après le ${formatDateFr(subscription.endsAt)}.`}
             </p>
           )}
 
-          <div style={{ marginTop: 14 }}>
-            <label className="lbl" htmlFor="sub-phone-input">
-              Téléphone Mobile Money (facultatif)
-            </label>
-            <input
-              id="sub-phone-input"
-              type="tel"
-              className="fld"
-              placeholder="Ex : +228 90 12 34 56"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-            />
+          {/* Moyens de paiement génériques uniquement */}
+          <div style={{ marginTop: 16 }}>
+            <div className="fl" style={{ marginTop: 0 }}>Moyen de paiement</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+              {GENERIC_PAYMENT_METHODS.map((m) => {
+                const active = selectedMethod === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMethod(m.id)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      border: active ? '2px solid #059669' : '1px solid var(--line)',
+                      background: active ? 'rgba(5, 150, 105, 0.1)' : 'var(--bg)',
+                      color: 'var(--ink)',
+                      fontWeight: active ? 700 : 500,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      textAlign: 'left'
+                    }}
+                  >
+                    {m.id === 'Carte bancaire' ? <CreditCard size={16} /> : m.id === 'Mobile Money' ? <Smartphone size={16} /> : <Wallet size={16} />}
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--mute)', margin: '6px 0 0' }}>
+              Le choix précis de votre compte ou opérateur se fera sur la page de paiement sécurisée.
+            </p>
           </div>
 
           {payError && (
@@ -576,7 +693,7 @@ export default function SubscriptionView({
             <span>
               {creatingPayment
                 ? 'Préparation du paiement sécurisé…'
-                : `Payer ${fmt(computedTotal)} FCFA`}
+                : `Payer ${fmt(pricingPreview.amountNumber)} FCFA`}
             </span>
           </button>
 
@@ -587,7 +704,7 @@ export default function SubscriptionView({
         </div>
       )}
 
-      {/* 4. ÉTAPE C : PAGE DE RETOUR & VÉRIFICATION */}
+      {/* 4. ÉCRAN DE RÉSULTAT & REÇU DE PAIEMENT */}
       {step === 'result' && (
         <div className="card" style={{ marginTop: 14, maxWidth: 560 }}>
           {verifyResult?.status === 'reussi' ? (
@@ -598,25 +715,33 @@ export default function SubscriptionView({
               >
                 <CheckCircle2 size={30} />
               </div>
-              <h2 style={{ margin: '0 0 8px', color: '#059669' }}>Paiement reçu !</h2>
+              <h2 style={{ margin: '0 0 8px', color: '#059669' }}>Paiement réussi !</h2>
               <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink)', lineHeight: 1.5 }}>
-                Paiement reçu, votre abonnement{' '}
-                <b>{getPlanById(verifyResult.payment?.plan).name}</b> est actif jusqu'au{' '}
+                Paiement reçu, votre abonnement <b>{getPlanConfig(verifyResult.payment?.plan).name}</b> est actif jusqu'au{' '}
                 <b>{formatDateFr(verifyResult.activation?.currentPeriodEndsAt || subscription?.endsAt)}</b>.
               </p>
 
-              <div style={{ textAlign: 'left', marginBottom: 16 }}>
+              {/* Reçu officiel */}
+              <div style={{ textAlign: 'left', marginBottom: 16, background: 'var(--bg)', padding: 14, borderRadius: 12 }}>
+                <div className="tr">
+                  <span>Plan</span>
+                  <b>{getPlanConfig(verifyResult.payment?.plan).name} ({getDurationConfig(verifyResult.payment?.durationMonths).label})</b>
+                </div>
+                <div className="tr">
+                  <span>Montant payé</span>
+                  <b>{fmt(verifyResult.payment?.amount)} FCFA</b>
+                </div>
+                <div className="tr">
+                  <span>Moyen de paiement</span>
+                  <b>{verifyResult.payment?.paymentMethod || 'Mobile Money'}</b>
+                </div>
                 <div className="tr">
                   <span>Référence</span>
                   <b>{verifyResult.payment?.reference}</b>
                 </div>
                 <div className="tr">
-                  <span>Montant</span>
-                  <b>{fmt(verifyResult.payment?.amount)} FCFA</b>
-                </div>
-                <div className="tr">
-                  <span>Moyen</span>
-                  <b>Mobile Money · Paiement sécurisé</b>
+                  <span>Échéance</span>
+                  <b>{formatDateFr(verifyResult.activation?.currentPeriodEndsAt || subscription?.endsAt)}</b>
                 </div>
               </div>
 
@@ -625,10 +750,13 @@ export default function SubscriptionView({
                   type="button"
                   className="cta"
                   style={{ flex: 1, margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#059669' }}
-                  onClick={() => handleShareWhatsApp(verifyResult.payment)}
+                  onClick={() => handleShareWhatsApp({
+                    ...verifyResult.payment,
+                    endsAt: verifyResult.activation?.currentPeriodEndsAt || subscription?.endsAt
+                  })}
                 >
                   <Share2 size={16} />
-                  <span>Partager reçu WhatsApp</span>
+                  <span>Partager le reçu sur WhatsApp</span>
                 </button>
                 <button
                   type="button"
@@ -640,6 +768,15 @@ export default function SubscriptionView({
                   <span>Copier</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                className="qb"
+                style={{ marginTop: 10, width: '100%' }}
+                onClick={() => setStep('plans')}
+              >
+                Retour à Mon abonnement
+              </button>
             </div>
           ) : ['echoue', 'annule', 'expire'].includes(verifyResult?.status) ? (
             <div style={{ textAlign: 'center', padding: '10px 4px' }}>
@@ -654,21 +791,34 @@ export default function SubscriptionView({
                   ? 'Paiement annulé'
                   : verifyResult.status === 'expire'
                     ? 'Paiement expiré'
-                    : 'Paiement non abouti'}
+                    : 'Paiement échoué'}
               </h2>
               <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink)', lineHeight: 1.5 }}>
                 {verifyResult.message || 'Paiement non abouti, vous n’avez pas été débité.'}
               </p>
-              <button
-                type="button"
-                className="cta"
-                onClick={() => {
-                  stopPolling();
-                  setStep('summary');
-                }}
-              >
-                Réessayer
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="cta"
+                  style={{ flex: 1, margin: 0 }}
+                  onClick={() => {
+                    stopPolling();
+                    setStep('summary');
+                  }}
+                >
+                  Réessayer
+                </button>
+                <button
+                  type="button"
+                  className="qb"
+                  onClick={() => {
+                    stopPolling();
+                    setStep('plans');
+                  }}
+                >
+                  Retour aux plans
+                </button>
+              </div>
             </div>
           ) : (
             <div style={{ textAlign: 'center', padding: '10px 4px' }}>
@@ -679,7 +829,7 @@ export default function SubscriptionView({
                 <Clock size={28} />
               </div>
               <h2 style={{ margin: '0 0 8px' }}>
-                {verifying ? 'Vérification de votre paiement…' : 'Paiement en cours de vérification'}
+                {verifying ? 'Vérification de votre paiement…' : 'Paiement en attente'}
               </h2>
               <p style={{ margin: '0 0 14px', fontSize: 14, color: 'var(--mute)', lineHeight: 1.5 }}>
                 {verifyResult?.message || 'Paiement en cours de vérification, cela peut prendre quelques instants.'}
@@ -702,22 +852,34 @@ export default function SubscriptionView({
                 <span>{verifying ? 'Vérification…' : 'Vérifier à nouveau'}</span>
               </button>
 
-              {activePayment?.checkoutUrl && activePayment?.provider !== 'simulation' && (
+              {activePayment?.paymentUrl && activePayment?.provider !== 'simulation' && (
                 <button
                   type="button"
                   className="qb"
                   style={{ marginTop: 10, width: '100%' }}
-                  onClick={() => window.location.assign(activePayment.checkoutUrl)}
+                  onClick={() => window.location.assign(activePayment.paymentUrl)}
                 >
                   Rouvrir la page de paiement sécurisé
                 </button>
               )}
 
-              {/* Boutons de simulation uniquement en dev local quand provider === 'simulation' */}
+              <button
+                type="button"
+                className="qb"
+                style={{ marginTop: 10, width: '100%' }}
+                onClick={() => {
+                  stopPolling();
+                  setStep('plans');
+                }}
+              >
+                Retour aux plans
+              </button>
+
+              {/* Boutons du faux fournisseur « simulation » (développement local uniquement) */}
               {activePayment?.provider === 'simulation' && (
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--line)' }}>
                   <p style={{ fontSize: 12, color: 'var(--mute)', margin: '0 0 8px' }}>
-                    Simulation locale uniquement :
+                    Mode test (fournisseur simulation — développement local uniquement) :
                   </p>
                   <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                     <button
@@ -725,21 +887,28 @@ export default function SubscriptionView({
                       className="qb"
                       onClick={() => verifyTransactionOnce(activePayment, 'reussi')}
                     >
-                      Simuler succès
+                      Simuler réussi
                     </button>
                     <button
                       type="button"
                       className="qb"
                       onClick={() => verifyTransactionOnce(activePayment, 'echoue')}
                     >
-                      Simuler échec
+                      Simuler échoué
+                    </button>
+                    <button
+                      type="button"
+                      className="qb"
+                      onClick={() => verifyTransactionOnce(activePayment, 'en_attente')}
+                    >
+                      Simuler en attente
                     </button>
                     <button
                       type="button"
                       className="qb"
                       onClick={() => verifyTransactionOnce(activePayment, 'annule')}
                     >
-                      Simuler annulation
+                      Simuler annulé
                     </button>
                   </div>
                 </div>
@@ -760,26 +929,27 @@ export default function SubscriptionView({
 
         {!payments || payments.length === 0 ? (
           <p style={{ fontSize: 13, color: 'var(--mute)', margin: '12px 0 0' }}>
-            Aucun paiement d’abonnement enregistré pour le moment.
+            Aucun paiement enregistré pour le moment.
           </p>
         ) : (
           <ul className="list" style={{ marginTop: 12 }}>
             {payments.map((p) => {
               const badge = STATUS_BADGES[p.status] || STATUS_BADGES.en_attente;
-              const planInfo = getPlanById(p.plan);
-              const durInfo = getDurationByMonths(p.duration_months || p.durationMonths || 1);
+              const planInfo = getPlanConfig(p.plan);
+              const durInfo = getDurationConfig(p.duration_months || p.durationMonths || 1);
+              const methodLabel = p.payment_method || p.paymentMethod || 'Mobile Money';
 
               return (
                 <li key={p.reference} style={{ flexWrap: 'wrap', gap: 10 }}>
                   <span className="av" style={{ background: badge.bg, color: badge.color }}>
-                    <Smartphone size={18} />
+                    {methodLabel === 'Carte bancaire' ? <CreditCard size={18} /> : <Smartphone size={18} />}
                   </span>
                   <div className="grow">
                     <b>
                       {planInfo.name} · {durInfo.label} ({fmt(p.expected_amount || p.amount)} FCFA)
                     </b>
                     <span>
-                      Réf. {p.reference} · {formatDateFr(p.paid_at || p.created_at)}
+                      {methodLabel} · Réf. {p.reference} · {formatDateFr(p.paid_at || p.created_at)}
                     </span>
                   </div>
                   <span
@@ -797,7 +967,7 @@ export default function SubscriptionView({
                       title="Partager le reçu sur WhatsApp"
                     >
                       <Share2 size={14} />
-                      <span>WhatsApp</span>
+                      <span>Reçu WhatsApp</span>
                     </button>
                   )}
                   {p.status === 'en_attente' && (
@@ -808,7 +978,8 @@ export default function SubscriptionView({
                         const target = {
                           reference: p.reference,
                           plan: p.plan,
-                          durationMonths: p.duration_months || 1
+                          durationMonths: p.duration_months || 1,
+                          paymentMethod: methodLabel
                         };
                         setActivePayment(target);
                         setStep('result');

@@ -36,12 +36,10 @@ Ce document consigne les règles de gestion financière, logistique, commerciale
 
 ---
 
-## 5. Abonnements SaaS et Paiements (PayGate Flooz / T-Money)
-* **Essai gratuit :** 30 jours d'essai offert sans obligation de saisie de moyen de paiement.
-* **Formules d'abonnement :** Découverte, Professionnel, Business et Enterprise (mensuel et annuel en FCFA).
-* **Intégration PayGate :** Prise en charge des paiements mobiles incontournables au Togo :
-  * **Flooz** (Moov Africa Togo)
-  * **T-Money** (Togocom)
+## 5. Abonnements SaaS et Paiements Sécurisés
+* **Essai gratuit :** 30 jours d'essai offert sans obligation de saisie de moyen de paiement (accès complet aux fonctionnalités Business).
+* **Formules d'abonnement :** Starter, Pro et Business (mensuel, trimestriel et annuel en FCFA).
+* **Moyens de paiement :** Libellés génériques uniquement (**Mobile Money**, **Carte bancaire**, **Autre moyen de paiement**).
 * **Validation sécurisée :** Traitement des paiements et webhooks exclusivement côté serveur. Ne jamais activer un abonnement sur une confirmation frontend.
 
 ---

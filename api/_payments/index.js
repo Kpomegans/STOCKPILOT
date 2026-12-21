@@ -1,13 +1,26 @@
 import { simulationProvider } from './providers/simulation.js';
-import { saspayProvider } from './providers/saspay.js';
+import { gatewayProvider } from './providers/gateway.js';
+
+/**
+ * Interface attendue pour tout fournisseur de paiement (PaymentProvider) :
+ * - createPayment({ plan, durationMonths, amountDecimal, amountNumber, currency, paymentMethod, user, companyName, reference, returnUrl, webhookUrl, appUrl, metadata })
+ *     -> { transactionId, sessionId?, paymentUrl, provider, status }
+ * - verifyPayment({ transactionId, sessionId?, payment, queryOutcome? })
+ *     -> { status, transactionId, chargedAmount, netAmount, currency }
+ * - handleWebhook({ rawBody, headers })
+ *     -> { valid, statusCode?, error?, eventType, eventKey, reference, transactionId, status, chargedAmount, netAmount, currency }
+ */
 
 export function isProductionEnvironment() {
-  return process.env.VERCEL_ENV === 'production' || (process.env.NODE_ENV === 'production' && !process.env.ALLOW_PAYMENT_SIMULATION);
+  return (
+    process.env.VERCEL_ENV === 'production' ||
+    (process.env.NODE_ENV === 'production' && !process.env.ALLOW_PAYMENT_SIMULATION)
+  );
 }
 
 /**
- * Sélectionne le PaymentProvider selon la configuration et l'environnement.
- * En production, seul le fournisseur réel est autorisé.
+ * Sélectionne le fournisseur actif.
+ * En production, le faux fournisseur "simulation" est strictement interdit.
  */
 export function getPaymentProvider() {
   const configured = (process.env.PAYMENT_PROVIDER || 'reel').trim().toLowerCase();
@@ -15,7 +28,7 @@ export function getPaymentProvider() {
 
   if (configured === 'simulation') {
     if (isProd) {
-      const err = new Error('Le fournisseur de simulation est strictement interdit en production.');
+      const err = new Error('Le mode de simulation de paiement est interdit en production.');
       err.statusCode = 500;
       throw err;
     }
@@ -23,22 +36,25 @@ export function getPaymentProvider() {
   }
 
   if (configured !== 'reel') {
-    const err = new Error('Configuration PAYMENT_PROVIDER invalide côté serveur.');
+    const err = new Error('Variable PAYMENT_PROVIDER invalide côté serveur.');
     err.statusCode = 500;
     throw err;
   }
 
-  if (!(process.env.SASPAY_API_KEY || '').trim()) {
-    const err = new Error('Le paiement sécurisé n’est pas encore configuré sur le serveur.');
+  const hasApiKey = Boolean((process.env.PAYMENT_API_KEY || process.env.SASPAY_API_KEY || '').trim());
+  if (!hasApiKey) {
+    const err = new Error(
+      'Le paiement sécurisé n’est pas encore configuré côté serveur (PAYMENT_API_KEY manquante).'
+    );
     err.statusCode = 503;
     throw err;
   }
 
-  return saspayProvider;
+  return gatewayProvider;
 }
 
 /**
- * Journalisation serveur sûre (n'écrit jamais de clé secrète ni de numéro sensible).
+ * Journalisation serveur sans aucune clé API ni donnée de paiement sensible.
  */
 export function logPaymentStep(step, details = {}) {
   const safeEntry = {
@@ -48,6 +64,7 @@ export function logPaymentStep(step, details = {}) {
     status: details.status || null,
     plan: details.plan || null,
     durationMonths: details.durationMonths || null,
+    paymentMethod: details.paymentMethod || null,
     provider: details.provider || null,
     note: details.note || null
   };
@@ -55,7 +72,8 @@ export function logPaymentStep(step, details = {}) {
 }
 
 /**
- * Active ou prolonge l'abonnement de manière strictement idempotente après vérification serveur.
+ * UNE SEULE FONCTION pour créer ou prolonger l'abonnement et enregistrer le paiement confirmé.
+ * Strictement idempotente (une même référence ne peut activer l'abonnement qu'une fois).
  */
 export async function activateSubscription(admin, { payment, verification }) {
   if (!payment || verification?.status !== 'reussi') {
@@ -97,13 +115,13 @@ export async function activateSubscription(admin, { payment, verification }) {
       ok: true,
       persisted: false,
       plan: payment.plan,
-      duration_months: payment.duration_months
+      durationMonths: payment.duration_months
     };
   }
 
   const { data, error } = await admin.rpc('activate_subscription_from_payment', {
     p_reference: payment.reference,
-    p_provider_tx_id: verification.providerTxId || '',
+    p_provider_tx_id: verification.transactionId || verification.providerTxId || '',
     p_charged_amount: verification.chargedAmount ?? expectedAmount,
     p_net_amount: verification.netAmount ?? expectedAmount,
     p_currency: expectedCurrency
@@ -131,6 +149,7 @@ export async function activateSubscription(admin, { payment, verification }) {
     alreadyActivated: Boolean(data.already_activated),
     plan: data.plan,
     durationMonths: data.duration_months,
+    startsAt: data.starts_at,
     currentPeriodEndsAt: data.current_period_ends_at,
     graceUntil: data.grace_until
   };

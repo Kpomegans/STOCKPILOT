@@ -1,4 +1,4 @@
-import { computeServerAmount } from '../_payments/plans.js';
+import { computePlanPricing } from '../../plans.config.js';
 import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
 import { getSupabaseAdmin, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
 
@@ -15,8 +15,10 @@ export default async function handler(req, res) {
 
     const reference = String(req.query?.ref || '').trim();
     const fallbackSessionId = String(req.query?.sessionId || '').trim();
+    const fallbackTxId = String(req.query?.transactionId || '').trim();
     const fallbackPlan = String(req.query?.plan || '').trim();
     const fallbackMonths = Number(req.query?.durationMonths || 1);
+    const fallbackMethod = String(req.query?.paymentMethod || 'Mobile Money').trim();
     const simOutcome = String(req.query?.simOutcome || '').trim();
 
     if (!reference) {
@@ -58,17 +60,17 @@ export default async function handler(req, res) {
 
       payment = row;
     } else {
-      // Fallback sécurisé si la base service role n'est pas encore configurée
-      const pricing = computeServerAmount(fallbackPlan || 'starter', fallbackMonths || 1);
+      const pricing = computePlanPricing(fallbackPlan || 'starter', fallbackMonths || 1);
       payment = {
         reference,
         provider: provider.name,
         provider_session_id: fallbackSessionId || null,
-        provider_tx_id: null,
+        provider_tx_id: fallbackTxId || null,
         user_id: user.id,
         company_name: user.user_metadata?.company_name?.trim() || 'Ma Boutique',
         plan: pricing.plan.id,
         duration_months: pricing.durationMonths,
+        payment_method: fallbackMethod,
         expected_amount: pricing.amountNumber,
         currency: pricing.currency,
         status: 'en_attente'
@@ -85,6 +87,7 @@ export default async function handler(req, res) {
           reference: payment.reference,
           plan: payment.plan,
           durationMonths: payment.duration_months,
+          paymentMethod: payment.payment_method || 'Mobile Money',
           amount: Number(payment.expected_amount),
           currency: payment.currency,
           paidAt: payment.paid_at || payment.verified_at || payment.updated_at
@@ -93,8 +96,9 @@ export default async function handler(req, res) {
     }
 
     const verification = await provider.verifyPayment({
+      transactionId: payment.provider_tx_id,
+      sessionId: payment.provider_session_id,
       payment,
-      providerSessionId: payment.provider_session_id,
       queryOutcome: simOutcome
     });
 
@@ -103,6 +107,7 @@ export default async function handler(req, res) {
       status: verification.status,
       plan: payment.plan,
       durationMonths: payment.duration_months,
+      paymentMethod: payment.payment_method,
       provider: provider.name
     });
 
@@ -125,6 +130,7 @@ export default async function handler(req, res) {
           reference: payment.reference,
           plan: payment.plan,
           durationMonths: payment.duration_months,
+          paymentMethod: payment.payment_method || 'Mobile Money',
           amount: Number(payment.expected_amount),
           currency: payment.currency,
           paidAt: new Date().toISOString()
@@ -137,7 +143,7 @@ export default async function handler(req, res) {
         .from('payments')
         .update({
           status: verification.status,
-          provider_tx_id: verification.providerTxId || payment.provider_tx_id,
+          provider_tx_id: verification.transactionId || payment.provider_tx_id,
           verified_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         })
@@ -160,6 +166,7 @@ export default async function handler(req, res) {
         reference: payment.reference,
         plan: payment.plan,
         durationMonths: payment.duration_months,
+        paymentMethod: payment.payment_method || 'Mobile Money',
         amount: Number(payment.expected_amount),
         currency: payment.currency
       }
