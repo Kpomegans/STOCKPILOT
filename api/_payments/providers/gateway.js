@@ -3,6 +3,16 @@ import crypto from 'node:crypto';
 const DEFAULT_API_BASE_URL = 'https://api.saspay.me/api/v1';
 const WEBHOOK_TOLERANCE_SECONDS = 300;
 
+const PHONE_PREFIX_COUNTRY = [
+  ['+228', 'TG'],
+  ['+229', 'BJ'],
+  ['+225', 'CI'],
+  ['+221', 'SN'],
+  ['+226', 'BF'],
+  ['+223', 'ML'],
+  ['+227', 'NE']
+];
+
 function getApiBaseUrl() {
   return (process.env.PAYMENT_API_URL || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
 }
@@ -15,9 +25,29 @@ function getWebhookSecret() {
   return (process.env.PAYMENT_WEBHOOK_SECRET || process.env.SASPAY_WEBHOOK_SECRET || '').trim();
 }
 
+function normalizePhoneAndCountry(rawPhone) {
+  const cleaned = String(rawPhone || '').replace(/[\s\-().]/g, '');
+  if (!cleaned) return { phone: '', country: 'TG' };
+
+  if (cleaned.startsWith('+')) {
+    const matched = PHONE_PREFIX_COUNTRY.find(([prefix]) => cleaned.startsWith(prefix));
+    return {
+      phone: cleaned.length >= 10 ? cleaned : '',
+      country: matched ? matched[1] : undefined
+    };
+  }
+
+  // Numéro local à 8 chiffres (ex. Togo)
+  if (/^\d{8}$/.test(cleaned)) {
+    return { phone: `+228${cleaned}`, country: 'TG' };
+  }
+
+  return { phone: '', country: undefined };
+}
+
 function sanitizeGatewayError(statusCode) {
   if (statusCode === 401 || statusCode === 403) {
-    return 'Service de paiement temporairement indisponible. Veuillez réessayer plus tard.';
+    return 'Service de paiement temporairement indisponible. Vérifiez la configuration serveur.';
   }
   if (statusCode === 409) {
     return 'Une vérification de paiement est déjà en cours. Patientez quelques instants.';
@@ -34,11 +64,11 @@ function sanitizeGatewayError(statusCode) {
   return 'Le service de paiement sécurisé est momentanément indisponible. Veuillez réessayer.';
 }
 
-async function callPaymentApi(path, { method = 'GET', body, idempotencyKey } = {}) {
+export async function callPaymentApi(path, { method = 'GET', body, idempotencyKey } = {}) {
   const apiKey = getApiKey();
   if (!apiKey) {
-    const err = new Error('Configuration du paiement sécurisé manquante côté serveur.');
-    err.statusCode = 500;
+    const err = new Error('Le paiement sécurisé n’est pas encore configuré sur le serveur.');
+    err.statusCode = 503;
     throw err;
   }
 
@@ -87,6 +117,11 @@ function mapStatus(rawStatus, sessionStatus) {
   return 'en_attente';
 }
 
+export async function fetchCheckoutSessionStatus(sessionId) {
+  if (!sessionId) return null;
+  return callPaymentApi(`/checkout-sessions/${encodeURIComponent(sessionId)}/status/`);
+}
+
 /**
  * Implémentation serveur du fournisseur réel de paiement.
  * Aucun nom de service ou d'opérateur n'est renvoyé au navigateur.
@@ -102,14 +137,15 @@ export const gatewayProvider = {
     paymentMethod,
     user,
     companyName,
+    customerPhone,
     reference,
     returnUrl,
     metadata
   }) {
     const customerEmail = user?.email || `${user?.id || 'client'}@stockpilot.local`;
     const customerName = user?.user_metadata?.full_name?.trim() || companyName || 'Client StockPilot';
-    const customerPhone = String(user?.user_metadata?.phone || '').trim();
-    const description = `Abonnement StockPilot ${plan.name} (${durationMonths} mois) - ${companyName || 'Boutique'}`;
+    const { phone, country } = normalizePhoneAndCountry(customerPhone || user?.user_metadata?.phone || '');
+    const description = `Abonnement StockPilot ${plan.name} (${durationMonths} mois) [${reference}]`;
 
     const payload = await callPaymentApi('/checkout-sessions/', {
       method: 'POST',
@@ -119,7 +155,8 @@ export const gatewayProvider = {
         description,
         customer_email: customerEmail,
         customer_name: customerName,
-        ...(customerPhone ? { customer_phone: customerPhone } : {}),
+        ...(country ? { country } : {}),
+        ...(phone ? { customer_phone: phone } : {}),
         ...(returnUrl ? { return_url: returnUrl } : {}),
         metadata: {
           ...metadata,
@@ -139,7 +176,7 @@ export const gatewayProvider = {
 
     return {
       provider: 'reel',
-      transactionId: data?.transaction || sessionId,
+      transactionId: data?.transaction || null,
       sessionId,
       paymentUrl,
       status: 'en_attente'
@@ -149,10 +186,13 @@ export const gatewayProvider = {
   async verifyPayment({ transactionId, sessionId, payment }) {
     const resolvedSessionId = sessionId || payment?.provider_session_id;
     let txId = transactionId || payment?.provider_tx_id || null;
+    if (txId && txId === resolvedSessionId) {
+      txId = null;
+    }
     let sessionStatus = null;
 
     if (resolvedSessionId) {
-      const sessionData = await callPaymentApi(`/checkout-sessions/${encodeURIComponent(resolvedSessionId)}/status/`);
+      const sessionData = await fetchCheckoutSessionStatus(resolvedSessionId);
       sessionStatus = sessionData?.status || null;
       if (sessionData?.transaction_id) {
         txId = sessionData.transaction_id;
@@ -164,17 +204,19 @@ export const gatewayProvider = {
           transactionId: null,
           chargedAmount: null,
           netAmount: null,
+          requestedAmount: null,
           currency: payment?.currency || 'XOF'
         };
       }
     }
 
-    if (!txId || txId === resolvedSessionId) {
+    if (!txId) {
       return {
         status: 'en_attente',
         transactionId: null,
         chargedAmount: null,
         netAmount: null,
+        requestedAmount: null,
         currency: payment?.currency || 'XOF'
       };
     }
@@ -202,7 +244,7 @@ export const gatewayProvider = {
   async handleWebhook({ rawBody, headers }) {
     const secret = getWebhookSecret();
     if (!secret) {
-      return { valid: false, statusCode: 500, error: 'Secret webhook non configuré côté serveur.' };
+      return { valid: false, statusCode: 503, error: 'Secret webhook non configuré côté serveur.' };
     }
 
     const signature = headers['x-webhook-signature'];

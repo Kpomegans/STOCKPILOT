@@ -75,6 +75,7 @@ export default function SubscriptionView({
   const [selectedPlan, setSelectedPlan] = useState(resolvedDefaultPlan);
   const [selectedDuration, setSelectedDuration] = useState('mensuel');
   const [selectedMethod, setSelectedMethod] = useState('Mobile Money');
+  const [phoneInput, setPhoneInput] = useState(session?.user?.user_metadata?.phone || '');
   const [creatingPayment, setCreatingPayment] = useState(false);
   const [payError, setPayError] = useState('');
   const [planChoiceError, setPlanChoiceError] = useState('');
@@ -116,7 +117,7 @@ export default function SubscriptionView({
     } catch {}
   };
 
-  const verifyTransactionOnce = async (paymentRefObj, simOutcome = '') => {
+  const verifyTransactionOnce = async (paymentRefObj) => {
     if (!paymentRefObj?.reference || !session?.access_token) return null;
 
     setVerifying(true);
@@ -129,7 +130,6 @@ export default function SubscriptionView({
       if (paymentRefObj.plan) params.set('plan', paymentRefObj.plan);
       if (paymentRefObj.durationMonths) params.set('durationMonths', String(paymentRefObj.durationMonths));
       if (paymentRefObj.paymentMethod) params.set('paymentMethod', paymentRefObj.paymentMethod);
-      if (simOutcome) params.set('simOutcome', simOutcome);
 
       const res = await fetch(`/api/payments/verify?${params.toString()}`, {
         headers: {
@@ -226,7 +226,7 @@ export default function SubscriptionView({
     });
 
     verifyTransactionOnce(targetObj).then((res) => {
-      if (res && res.status === 'en_attente' && targetObj.provider !== 'simulation') {
+      if (res && res.status === 'en_attente') {
         startAutoPolling(targetObj);
       }
     });
@@ -293,6 +293,7 @@ export default function SubscriptionView({
           duration: durationObj.id,
           durationMonths: durationObj.months,
           paymentMethod: selectedMethod,
+          phone: phoneInput.trim(),
           currentUsage
         })
       });
@@ -307,14 +308,9 @@ export default function SubscriptionView({
       savePendingPayment(paymentObj);
       setActivePayment(paymentObj);
 
-      // En développement local avec le fournisseur « simulation », ouvrir l'écran de test
-      if (paymentObj.provider === 'simulation') {
+      if (data.alreadyPaid || paymentObj.status === 'reussi') {
         setStep('result');
-        setVerifyResult({
-          status: 'en_attente',
-          message: 'Environnement de simulation : choisissez un scénario de test pour valider le parcours.',
-          payment: paymentObj
-        });
+        await verifyTransactionOnce(paymentObj);
         return;
       }
 
@@ -659,6 +655,22 @@ export default function SubscriptionView({
             </p>
           </div>
 
+          {selectedMethod === 'Mobile Money' && (
+            <div style={{ marginTop: 14 }}>
+              <label className="lbl" htmlFor="sub-phone-input">
+                Téléphone Mobile Money (facultatif)
+              </label>
+              <input
+                id="sub-phone-input"
+                type="tel"
+                className="fld"
+                placeholder="Ex : 90 12 34 56"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+              />
+            </div>
+          )}
+
           {payError && (
             <div
               style={{
@@ -852,7 +864,7 @@ export default function SubscriptionView({
                 <span>{verifying ? 'Vérification…' : 'Vérifier à nouveau'}</span>
               </button>
 
-              {activePayment?.paymentUrl && activePayment?.provider !== 'simulation' && (
+              {activePayment?.paymentUrl && (
                 <button
                   type="button"
                   className="qb"
@@ -874,45 +886,6 @@ export default function SubscriptionView({
               >
                 Retour aux plans
               </button>
-
-              {/* Boutons du faux fournisseur « simulation » (développement local uniquement) */}
-              {activePayment?.provider === 'simulation' && (
-                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--line)' }}>
-                  <p style={{ fontSize: 12, color: 'var(--mute)', margin: '0 0 8px' }}>
-                    Mode test (fournisseur simulation — développement local uniquement) :
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="qb"
-                      onClick={() => verifyTransactionOnce(activePayment, 'reussi')}
-                    >
-                      Simuler réussi
-                    </button>
-                    <button
-                      type="button"
-                      className="qb"
-                      onClick={() => verifyTransactionOnce(activePayment, 'echoue')}
-                    >
-                      Simuler échoué
-                    </button>
-                    <button
-                      type="button"
-                      className="qb"
-                      onClick={() => verifyTransactionOnce(activePayment, 'en_attente')}
-                    >
-                      Simuler en attente
-                    </button>
-                    <button
-                      type="button"
-                      className="qb"
-                      onClick={() => verifyTransactionOnce(activePayment, 'annule')}
-                    >
-                      Simuler annulé
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>

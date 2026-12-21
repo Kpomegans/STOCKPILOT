@@ -1,60 +1,55 @@
-import { simulationProvider } from './providers/simulation.js';
 import { gatewayProvider } from './providers/gateway.js';
 
 /**
- * Interface attendue pour tout fournisseur de paiement (PaymentProvider) :
- * - createPayment({ plan, durationMonths, amountDecimal, amountNumber, currency, paymentMethod, user, companyName, reference, returnUrl, webhookUrl, appUrl, metadata })
- *     -> { transactionId, sessionId?, paymentUrl, provider, status }
- * - verifyPayment({ transactionId, sessionId?, payment, queryOutcome? })
- *     -> { status, transactionId, chargedAmount, netAmount, currency }
- * - handleWebhook({ rawBody, headers })
- *     -> { valid, statusCode?, error?, eventType, eventKey, reference, transactionId, status, chargedAmount, netAmount, currency }
+ * Interface du fournisseur de paiement (PaymentProvider) :
+ * - createPayment(...) -> { transactionId, sessionId, paymentUrl, provider, status }
+ * - verifyPayment(...) -> { status, transactionId, chargedAmount, netAmount, requestedAmount, currency }
+ * - handleWebhook(...) -> { valid, statusCode?, error?, eventType, eventKey, reference, transactionId, status, chargedAmount, netAmount, currency }
  */
 
-export function isProductionEnvironment() {
-  return (
-    process.env.VERCEL_ENV === 'production' ||
-    (process.env.NODE_ENV === 'production' && !process.env.ALLOW_PAYMENT_SIMULATION)
-  );
+/**
+ * Vérifie que toute la configuration serveur requise pour les paiements réels est présente.
+ */
+export function assertPaymentServerConfigured({ requireWebhookSecret = false } = {}) {
+  const hasApiKey = Boolean((process.env.PAYMENT_API_KEY || process.env.SASPAY_API_KEY || '').trim());
+  if (!hasApiKey) {
+    const err = new Error('Le paiement sécurisé n’est pas encore configuré sur le serveur.');
+    err.statusCode = 503;
+    err.missingVar = 'PAYMENT_API_KEY';
+    throw err;
+  }
+
+  const hasSupabaseUrl = Boolean((process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim());
+  const hasServiceRole = Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim());
+  if (!hasSupabaseUrl || !hasServiceRole) {
+    const err = new Error('La base de données de paiement n’est pas encore configurée sur le serveur.');
+    err.statusCode = 503;
+    err.missingVar = 'SUPABASE_SERVICE_ROLE_KEY';
+    throw err;
+  }
+
+  if (requireWebhookSecret) {
+    const hasSecret = Boolean((process.env.PAYMENT_WEBHOOK_SECRET || process.env.SASPAY_WEBHOOK_SECRET || '').trim());
+    if (!hasSecret) {
+      const err = new Error('La clé de vérification des notifications n’est pas configurée sur le serveur.');
+      err.statusCode = 503;
+      err.missingVar = 'PAYMENT_WEBHOOK_SECRET';
+      throw err;
+    }
+  }
 }
 
 /**
- * Sélectionne le fournisseur actif.
- * En production, le faux fournisseur "simulation" est strictement interdit.
+ * Retourne exclusivement le fournisseur réel vérifié côté serveur.
+ * Aucune simulation n'est autorisée.
  */
-export function getPaymentProvider() {
-  const configured = (process.env.PAYMENT_PROVIDER || 'reel').trim().toLowerCase();
-  const isProd = isProductionEnvironment();
-
-  if (configured === 'simulation') {
-    if (isProd) {
-      const err = new Error('Le mode de simulation de paiement est interdit en production.');
-      err.statusCode = 500;
-      throw err;
-    }
-    return simulationProvider;
-  }
-
-  if (configured !== 'reel') {
-    const err = new Error('Variable PAYMENT_PROVIDER invalide côté serveur.');
-    err.statusCode = 500;
-    throw err;
-  }
-
-  const hasApiKey = Boolean((process.env.PAYMENT_API_KEY || process.env.SASPAY_API_KEY || '').trim());
-  if (!hasApiKey) {
-    const err = new Error(
-      'Le paiement sécurisé n’est pas encore configuré côté serveur (PAYMENT_API_KEY manquante).'
-    );
-    err.statusCode = 503;
-    throw err;
-  }
-
+export function getPaymentProvider({ requireWebhookSecret = false } = {}) {
+  assertPaymentServerConfigured({ requireWebhookSecret });
   return gatewayProvider;
 }
 
 /**
- * Journalisation serveur sans aucune clé API ni donnée de paiement sensible.
+ * Journalisation serveur sans aucune clé API ni donnée sensible.
  */
 export function logPaymentStep(step, details = {}) {
   const safeEntry = {
@@ -72,10 +67,12 @@ export function logPaymentStep(step, details = {}) {
 }
 
 /**
- * UNE SEULE FONCTION pour créer ou prolonger l'abonnement et enregistrer le paiement confirmé.
- * Strictement idempotente (une même référence ne peut activer l'abonnement qu'une fois).
+ * Active ou prolonge l'abonnement UNIQUEMENT après confirmation réelle en base via RPC atomique.
  */
 export async function activateSubscription(admin, { payment, verification }) {
+  if (!admin) {
+    return { ok: false, reason: 'database_admin_missing' };
+  }
   if (!payment || verification?.status !== 'reussi') {
     return { ok: false, reason: 'not_verified_success' };
   }
@@ -94,8 +91,8 @@ export async function activateSubscription(admin, { payment, verification }) {
   }
 
   const amountToCheck =
-    verification.requestedAmount ?? verification.netAmount ?? verification.chargedAmount ?? expectedAmount;
-  if (Number(amountToCheck) < expectedAmount) {
+    verification.requestedAmount ?? verification.netAmount ?? verification.chargedAmount ?? 0;
+  if (!Number.isFinite(Number(amountToCheck)) || Number(amountToCheck) < expectedAmount) {
     logPaymentStep('activation_rejected_amount', {
       reference: payment.reference,
       status: 'rejected',
@@ -104,24 +101,9 @@ export async function activateSubscription(admin, { payment, verification }) {
     return { ok: false, reason: 'amount_mismatch' };
   }
 
-  if (!admin) {
-    logPaymentStep('activation_no_db', {
-      reference: payment.reference,
-      status: 'reussi',
-      plan: payment.plan,
-      durationMonths: payment.duration_months
-    });
-    return {
-      ok: true,
-      persisted: false,
-      plan: payment.plan,
-      durationMonths: payment.duration_months
-    };
-  }
-
   const { data, error } = await admin.rpc('activate_subscription_from_payment', {
     p_reference: payment.reference,
-    p_provider_tx_id: verification.transactionId || verification.providerTxId || '',
+    p_provider_tx_id: verification.transactionId || '',
     p_charged_amount: verification.chargedAmount ?? expectedAmount,
     p_net_amount: verification.netAmount ?? expectedAmount,
     p_currency: expectedCurrency

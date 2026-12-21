@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { GENERIC_PAYMENT_METHODS, computePlanPricing } from '../../plans.config.js';
 import { validatePlanDowngrade } from '../_payments/gate.js';
-import { getPaymentProvider, logPaymentStep } from '../_payments/index.js';
+import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
 import { getSupabaseAdmin, getUserCompanyId, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
 
 function parseBody(req) {
@@ -29,121 +29,165 @@ export default async function handler(req, res) {
   }
 
   try {
+    const provider = getPaymentProvider();
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return res.status(503).json({
+        success: false,
+        error: 'La base de données de paiement n’est pas configurée sur le serveur.'
+      });
+    }
+
     const { user, error: authErr } = await verifyUserFromRequest(req);
     if (!user) {
       return res.status(401).json({ success: false, error: authErr || 'Session invalide.' });
     }
 
     const body = parseBody(req);
-    const { plan, duration = 1, durationMonths, paymentMethod, currentUsage = {} } = body;
+    const { plan, duration = 1, durationMonths, paymentMethod, phone = '', currentUsage = {} } = body;
 
     // Montant strictement calculé côté serveur à partir de plans.config.js
     const pricing = computePlanPricing(plan, durationMonths || duration);
     const safeMethod = normalizePaymentMethod(paymentMethod);
-    const provider = getPaymentProvider();
-    const admin = getSupabaseAdmin();
     const companyId = await getUserCompanyId(admin, user.id);
     const companyName = user.user_metadata?.company_name?.trim() || 'Ma Boutique';
 
     // Contrôle côté serveur en cas de baisse de plan (downgrade)
     let serverProductsCount = Number(currentUsage?.products || 0);
-    const serverShopsCount = Math.max(1, Number(currentUsage?.shops || 1));
-    const serverUsersCount = Math.max(1, Number(currentUsage?.users || 1));
+    let maxShops = Math.max(1, Number(currentUsage?.shops || 1));
+    let maxUsers = Math.max(1, Number(currentUsage?.users || 1));
 
-    if (admin) {
-      if (companyId) {
-        const [{ count: dbProdCount }, { count: dbStoreCount }, { count: dbMemberCount }] = await Promise.all([
-          admin.from('products').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
-          admin.from('stores').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
-          admin.from('company_memberships').select('id', { count: 'exact', head: true }).eq('company_id', companyId)
-        ]);
-        serverProductsCount = Math.max(serverProductsCount, dbProdCount || 0);
-        const maxShops = Math.max(serverShopsCount, dbStoreCount || 1);
-        const maxUsers = Math.max(serverUsersCount, dbMemberCount || 1);
+    if (companyId) {
+      const [{ count: dbProdCount }, { count: dbStoreCount }, { count: dbMemberCount }] = await Promise.all([
+        admin.from('products').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
+        admin.from('stores').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
+        admin.from('company_memberships').select('id', { count: 'exact', head: true }).eq('company_id', companyId)
+      ]);
+      serverProductsCount = Math.max(serverProductsCount, dbProdCount || 0);
+      maxShops = Math.max(maxShops, dbStoreCount || 1);
+      maxUsers = Math.max(maxUsers, dbMemberCount || 1);
+    }
 
-        const { data: currentSub } = await admin
-          .from('subscriptions')
-          .select('plan, status, current_period_ends_at')
-          .eq('user_id', user.id)
-          .maybeSingle();
+    const { data: currentSub } = await admin
+      .from('subscriptions')
+      .select('plan, status, current_period_ends_at')
+      .eq('user_id', user.id)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-        const isActivePaid =
-          currentSub &&
-          currentSub.plan !== 'essai' &&
-          currentSub.status === 'actif' &&
-          currentSub.current_period_ends_at &&
-          new Date(currentSub.current_period_ends_at).getTime() > Date.now();
+    const isActivePaid =
+      currentSub &&
+      currentSub.plan !== 'essai' &&
+      currentSub.status === 'actif' &&
+      currentSub.current_period_ends_at &&
+      new Date(currentSub.current_period_ends_at).getTime() > Date.now();
 
-        if (isActivePaid) {
-          const check = validatePlanDowngrade(pricing.plan.id, {
-            products: serverProductsCount,
-            shops: maxShops,
-            users: maxUsers
-          });
-          if (!check.allowed) {
-            return res.status(422).json({
-              success: false,
-              error: check.reason
-            });
-          }
-        }
-      } else {
-        const check = validatePlanDowngrade(pricing.plan.id, {
-          products: serverProductsCount,
-          shops: serverShopsCount,
-          users: serverUsersCount
+    if (isActivePaid) {
+      const check = validatePlanDowngrade(pricing.plan.id, {
+        products: serverProductsCount,
+        shops: maxShops,
+        users: maxUsers
+      });
+      if (!check.allowed) {
+        return res.status(422).json({
+          success: false,
+          error: check.reason
         });
-        if (!check.allowed) {
-          return res.status(422).json({
-            success: false,
-            error: check.reason
-          });
-        }
       }
+    }
 
-      // Anti double-clic : réutiliser une transaction en_attente récente (< 15 min)
-      const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-      const { data: existingPending } = await admin
-        .from('payments')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('plan', pricing.plan.id)
-        .eq('duration_months', pricing.durationMonths)
-        .eq('payment_method', safeMethod)
-        .eq('status', 'en_attente')
-        .eq('provider', provider.name)
-        .gte('created_at', fifteenMinutesAgo)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+    // Anti double-clic : vérifier si une transaction en_attente récente (< 15 min) existe déjà
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { data: existingPending, error: existingErr } = await admin
+      .from('payments')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('plan', pricing.plan.id)
+      .eq('duration_months', pricing.durationMonths)
+      .eq('payment_method', safeMethod)
+      .eq('status', 'en_attente')
+      .eq('provider', 'reel')
+      .gte('created_at', fifteenMinutesAgo)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-      if (existingPending?.checkout_url) {
-        logPaymentStep('payment_reused_pending', {
-          reference: existingPending.reference,
-          status: 'en_attente',
-          plan: existingPending.plan,
-          durationMonths: existingPending.duration_months,
-          paymentMethod: existingPending.payment_method,
-          provider: existingPending.provider
-        });
+    if (existingErr) {
+      logPaymentStep('payment_table_error', {
+        status: 'error',
+        note: existingErr.message
+      });
+      return res.status(503).json({
+        success: false,
+        error: 'Les tables de paiement ne sont pas encore initialisées dans la base de données.'
+      });
+    }
 
-        return res.status(200).json({
-          success: true,
-          reused: true,
-          payment: {
+    if (existingPending?.checkout_url) {
+      try {
+        const liveCheck = await provider.verifyPayment({ payment: existingPending });
+        if (liveCheck.status === 'reussi') {
+          await activateSubscription(admin, { payment: existingPending, verification: liveCheck });
+          return res.status(200).json({
+            success: true,
+            alreadyPaid: true,
+            payment: {
+              reference: existingPending.reference,
+              transactionId: liveCheck.transactionId,
+              sessionId: existingPending.provider_session_id,
+              paymentUrl: existingPending.checkout_url,
+              status: 'reussi',
+              amount: Number(existingPending.expected_amount),
+              currency: existingPending.currency,
+              plan: existingPending.plan,
+              durationMonths: existingPending.duration_months,
+              paymentMethod: existingPending.payment_method,
+              provider: 'reel'
+            }
+          });
+        }
+
+        if (['echoue', 'annule', 'expire'].includes(liveCheck.status)) {
+          await admin
+            .from('payments')
+            .update({
+              status: liveCheck.status,
+              provider_tx_id: liveCheck.transactionId || existingPending.provider_tx_id,
+              verified_at: new Date().toISOString(),
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', existingPending.id);
+        } else {
+          logPaymentStep('payment_reused_pending', {
             reference: existingPending.reference,
-            transactionId: existingPending.provider_tx_id,
-            sessionId: existingPending.provider_session_id,
-            paymentUrl: existingPending.checkout_url,
-            status: existingPending.status,
-            amount: Number(existingPending.expected_amount),
-            currency: existingPending.currency,
+            status: 'en_attente',
             plan: existingPending.plan,
             durationMonths: existingPending.duration_months,
             paymentMethod: existingPending.payment_method,
-            provider: existingPending.provider
-          }
-        });
+            provider: 'reel'
+          });
+
+          return res.status(200).json({
+            success: true,
+            reused: true,
+            payment: {
+              reference: existingPending.reference,
+              transactionId: liveCheck.transactionId || existingPending.provider_tx_id,
+              sessionId: existingPending.provider_session_id,
+              paymentUrl: existingPending.checkout_url,
+              status: 'en_attente',
+              amount: Number(existingPending.expected_amount),
+              currency: existingPending.currency,
+              plan: existingPending.plan,
+              durationMonths: existingPending.duration_months,
+              paymentMethod: existingPending.payment_method,
+              provider: 'reel'
+            }
+          });
+        }
+      } catch {
+        // Si la vérification échoue ponctuellement, on crée une nouvelle session propre
       }
     }
 
@@ -161,6 +205,7 @@ export default async function handler(req, res) {
       paymentMethod: safeMethod,
       user,
       companyName,
+      customerPhone: String(phone || user.user_metadata?.phone || '').trim(),
       reference,
       returnUrl,
       webhookUrl,
@@ -176,36 +221,38 @@ export default async function handler(req, res) {
       }
     });
 
-    if (admin) {
-      const { error: insertErr } = await admin.from('payments').insert({
-        reference,
-        provider: created.provider,
-        provider_session_id: created.sessionId || null,
-        provider_tx_id: created.transactionId || null,
-        user_id: user.id,
-        company_id: companyId,
-        company_name: companyName,
-        plan: pricing.plan.id,
-        duration_months: pricing.durationMonths,
-        payment_method: safeMethod,
-        expected_amount: pricing.amountNumber,
-        currency: pricing.currency,
-        status: 'en_attente',
-        checkout_url: created.paymentUrl,
-        metadata: {
-          plan_name: pricing.plan.name,
-          duration_label: pricing.duration.label,
-          payment_method: safeMethod
-        }
-      });
-
-      if (insertErr) {
-        logPaymentStep('payment_db_insert_warning', {
-          reference,
-          status: 'en_attente',
-          note: insertErr.message
-        });
+    const { error: insertErr } = await admin.from('payments').insert({
+      reference,
+      provider: 'reel',
+      provider_session_id: created.sessionId || null,
+      provider_tx_id: created.transactionId || null,
+      user_id: user.id,
+      company_id: companyId,
+      company_name: companyName,
+      plan: pricing.plan.id,
+      duration_months: pricing.durationMonths,
+      payment_method: safeMethod,
+      expected_amount: pricing.amountNumber,
+      currency: pricing.currency,
+      status: 'en_attente',
+      checkout_url: created.paymentUrl,
+      metadata: {
+        plan_name: pricing.plan.name,
+        duration_label: pricing.duration.label,
+        payment_method: safeMethod
       }
+    });
+
+    if (insertErr) {
+      logPaymentStep('payment_db_insert_error', {
+        reference,
+        status: 'error',
+        note: insertErr.message
+      });
+      return res.status(503).json({
+        success: false,
+        error: 'Impossible d’enregistrer la transaction en base. Vérifiez que la migration SQL des paiements est appliquée.'
+      });
     }
 
     logPaymentStep('payment_created', {
@@ -214,7 +261,7 @@ export default async function handler(req, res) {
       plan: pricing.plan.id,
       durationMonths: pricing.durationMonths,
       paymentMethod: safeMethod,
-      provider: created.provider
+      provider: 'reel'
     });
 
     return res.status(201).json({
@@ -231,7 +278,7 @@ export default async function handler(req, res) {
         plan: pricing.plan.id,
         durationMonths: pricing.durationMonths,
         paymentMethod: safeMethod,
-        provider: created.provider
+        provider: 'reel'
       }
     });
   } catch (err) {

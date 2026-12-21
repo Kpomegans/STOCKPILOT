@@ -1,4 +1,3 @@
-import { computePlanPricing } from '../../plans.config.js';
 import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
 import { getSupabaseAdmin, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
 
@@ -8,81 +7,73 @@ export default async function handler(req, res) {
   }
 
   try {
+    const provider = getPaymentProvider();
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return res.status(503).json({
+        success: false,
+        error: 'La base de données de paiement n’est pas configurée sur le serveur.'
+      });
+    }
+
     const { user, error: authErr } = await verifyUserFromRequest(req);
     if (!user) {
       return res.status(401).json({ success: false, error: authErr || 'Session invalide.' });
     }
 
     const reference = String(req.query?.ref || '').trim();
-    const fallbackSessionId = String(req.query?.sessionId || '').trim();
-    const fallbackTxId = String(req.query?.transactionId || '').trim();
-    const fallbackPlan = String(req.query?.plan || '').trim();
-    const fallbackMonths = Number(req.query?.durationMonths || 1);
-    const fallbackMethod = String(req.query?.paymentMethod || 'Mobile Money').trim();
-    const simOutcome = String(req.query?.simOutcome || '').trim();
-
     if (!reference) {
       return res.status(400).json({ success: false, error: 'Référence de paiement requise.' });
     }
 
-    const provider = getPaymentProvider();
-    const admin = getSupabaseAdmin();
+    const { data: payment, error: fetchErr } = await admin
+      .from('payments')
+      .select('*')
+      .eq('reference', reference)
+      .maybeSingle();
 
-    let payment = null;
-    if (admin) {
-      const { data: row, error: fetchErr } = await admin
-        .from('payments')
-        .select('*')
-        .eq('reference', reference)
-        .maybeSingle();
-
-      if (fetchErr) {
-        return res.status(500).json({
-          success: false,
-          error: 'Erreur lors de la lecture du paiement.'
-        });
-      }
-
-      if (!row) {
-        return res.status(404).json({
-          success: false,
-          error: 'Transaction introuvable.'
-        });
-      }
-
-      // Contrôle strict d'appartenance à l'utilisateur connecté
-      if (row.user_id !== user.id) {
-        return res.status(403).json({
-          success: false,
-          error: 'Accès refusé à cette transaction.'
-        });
-      }
-
-      payment = row;
-    } else {
-      const pricing = computePlanPricing(fallbackPlan || 'starter', fallbackMonths || 1);
-      payment = {
-        reference,
-        provider: provider.name,
-        provider_session_id: fallbackSessionId || null,
-        provider_tx_id: fallbackTxId || null,
-        user_id: user.id,
-        company_name: user.user_metadata?.company_name?.trim() || 'Ma Boutique',
-        plan: pricing.plan.id,
-        duration_months: pricing.durationMonths,
-        payment_method: fallbackMethod,
-        expected_amount: pricing.amountNumber,
-        currency: pricing.currency,
-        status: 'en_attente'
-      };
+    if (fetchErr) {
+      return res.status(500).json({
+        success: false,
+        error: 'Erreur lors de la lecture du paiement.'
+      });
     }
 
-    // Si déjà confirmé réussi en base, retourner directement sans ré-activer
+    if (!payment) {
+      return res.status(404).json({
+        success: false,
+        error: 'Transaction introuvable.'
+      });
+    }
+
+    // Contrôle strict d'appartenance à l'utilisateur connecté
+    if (payment.user_id !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: 'Accès refusé à cette transaction.'
+      });
+    }
+
+    // Si déjà confirmé réussi en base, retourner les infos réelles sans ré-activer
     if (payment.status === 'reussi') {
+      const { data: subRow } = await admin
+        .from('subscriptions')
+        .select('current_period_ends_at, grace_until')
+        .eq('user_id', user.id)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
       return res.status(200).json({
         success: true,
         status: 'reussi',
         message: 'Paiement reçu, votre abonnement est actif.',
+        activation: subRow
+          ? {
+              currentPeriodEndsAt: subRow.current_period_ends_at,
+              graceUntil: subRow.grace_until
+            }
+          : null,
         payment: {
           reference: payment.reference,
           plan: payment.plan,
@@ -98,9 +89,20 @@ export default async function handler(req, res) {
     const verification = await provider.verifyPayment({
       transactionId: payment.provider_tx_id,
       sessionId: payment.provider_session_id,
-      payment,
-      queryOutcome: simOutcome
+      payment
     });
+
+    // Mémoriser le transactionId dès qu'il apparaît sur la session
+    if (verification.transactionId && verification.transactionId !== payment.provider_tx_id) {
+      await admin
+        .from('payments')
+        .update({
+          provider_tx_id: verification.transactionId,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', payment.id)
+        .eq('status', 'en_attente');
+    }
 
     logPaymentStep('payment_verified', {
       reference: payment.reference,
@@ -108,7 +110,7 @@ export default async function handler(req, res) {
       plan: payment.plan,
       durationMonths: payment.duration_months,
       paymentMethod: payment.payment_method,
-      provider: provider.name
+      provider: 'reel'
     });
 
     if (verification.status === 'reussi') {
@@ -138,7 +140,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (admin && ['echoue', 'annule', 'expire'].includes(verification.status)) {
+    if (['echoue', 'annule', 'expire'].includes(verification.status)) {
       await admin
         .from('payments')
         .update({

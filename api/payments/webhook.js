@@ -1,4 +1,5 @@
 import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
+import { fetchCheckoutSessionStatus } from '../_payments/providers/gateway.js';
 import { getSupabaseAdmin } from '../_payments/supabaseAdmin.js';
 
 export const config = {
@@ -16,14 +17,74 @@ function readRawBody(req) {
   });
 }
 
+async function resolvePaymentRecord(admin, event) {
+  if (event.reference) {
+    const { data } = await admin
+      .from('payments')
+      .select('*')
+      .eq('reference', event.reference)
+      .maybeSingle();
+    if (data) return data;
+  }
+
+  if (event.transactionId) {
+    const { data } = await admin
+      .from('payments')
+      .select('*')
+      .eq('provider_tx_id', event.transactionId)
+      .maybeSingle();
+    if (data) return data;
+
+    // Corrélation de secours : interroger les sessions de paiement récentes en attente
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const { data: pendingRows } = await admin
+      .from('payments')
+      .select('*')
+      .eq('status', 'en_attente')
+      .eq('provider', 'reel')
+      .not('provider_session_id', 'is', null)
+      .gte('created_at', twoDaysAgo)
+      .order('created_at', { ascending: false })
+      .limit(25);
+
+    for (const row of pendingRows || []) {
+      try {
+        const sess = await fetchCheckoutSessionStatus(row.provider_session_id);
+        if (sess?.transaction_id && sess.transaction_id === event.transactionId) {
+          await admin
+            .from('payments')
+            .update({
+              provider_tx_id: sess.transaction_id,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', row.id);
+          return { ...row, provider_tx_id: sess.transaction_id };
+        }
+      } catch {
+        // Continuer la recherche sur les autres sessions récentes
+      }
+    }
+  }
+
+  return null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Méthode non autorisée.' });
   }
 
   try {
+    const provider = getPaymentProvider({ requireWebhookSecret: true });
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return res.status(503).json({
+        success: false,
+        error: 'Base de données de paiement non configurée côté serveur.'
+      });
+    }
+
     const rawBody = await readRawBody(req);
-    const provider = getPaymentProvider();
     const event = await provider.handleWebhook({ rawBody, headers: req.headers });
 
     if (!event.valid) {
@@ -40,21 +101,12 @@ export default async function handler(req, res) {
     logPaymentStep('webhook_received', {
       reference: event.reference,
       status: event.status,
-      provider: provider.name,
+      provider: 'reel',
       note: event.eventType
     });
 
     if (event.eventType === 'webhook.test') {
       return res.status(200).json({ success: true, received: 'webhook.test' });
-    }
-
-    const admin = getSupabaseAdmin();
-    if (!admin) {
-      return res.status(200).json({
-        success: true,
-        received: event.eventType,
-        note: 'Base de données serveur non configurée.'
-      });
     }
 
     // Idempotence d'événement webhook
@@ -74,30 +126,17 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, duplicate: true });
     }
 
-    // Retrouver la transaction par référence ou transactionId
-    let payment = null;
-    if (event.reference) {
-      const { data } = await admin
-        .from('payments')
-        .select('*')
-        .eq('reference', event.reference)
-        .maybeSingle();
-      payment = data;
-    }
-    if (!payment && event.transactionId) {
-      const { data } = await admin
-        .from('payments')
-        .select('*')
-        .eq('provider_tx_id', event.transactionId)
-        .maybeSingle();
-      payment = data;
-    }
-
+    const payment = await resolvePaymentRecord(admin, event);
     if (!payment) {
+      logPaymentStep('webhook_payment_not_found', {
+        reference: event.reference,
+        status: 'ignored',
+        note: event.transactionId || 'no_tx_id'
+      });
       return res.status(200).json({ success: true, ignored: 'payment_not_found' });
     }
 
-    // Recoupement obligatoire côté serveur via verifyPayment
+    // Recoupement obligatoire côté serveur via GET /payments/{id}/verify/
     const verification = await provider.verifyPayment({
       transactionId: event.transactionId || payment.provider_tx_id,
       sessionId: payment.provider_session_id,
@@ -120,10 +159,10 @@ export default async function handler(req, res) {
     }
 
     return res.status(200).json({ success: true, status: verification.status });
-  } catch {
-    return res.status(500).json({
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({
       success: false,
-      error: 'Erreur interne lors du traitement de la notification.'
+      error: err.message || 'Erreur interne lors du traitement de la notification.'
     });
   }
 }
