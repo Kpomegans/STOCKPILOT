@@ -1,5 +1,9 @@
 import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
-import { fetchCheckoutSessionStatus } from '../_payments/providers/gateway.js';
+import {
+  fetchCheckoutSessionStatus,
+  gatewayProvider,
+  hasWebhookSecret
+} from '../_payments/providers/gateway.js';
 import { getSupabaseAdmin } from '../_payments/supabaseAdmin.js';
 
 export const config = {
@@ -8,13 +12,61 @@ export const config = {
   }
 };
 
+const MAX_BODY_BYTES = 1024 * 1024; // 1 Mo max
+
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
+    if (Buffer.isBuffer(req.rawBody)) {
+      resolve(req.rawBody);
+      return;
+    }
+
+    if (req.readableEnded) {
+      if (Buffer.isBuffer(req.body)) {
+        resolve(req.body);
+        return;
+      }
+      if (typeof req.body === 'string') {
+        resolve(Buffer.from(req.body, 'utf8'));
+        return;
+      }
+      resolve(Buffer.alloc(0));
+      return;
+    }
+
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    let total = 0;
+
+    req.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > MAX_BODY_BYTES) {
+        req.destroy();
+        const err = new Error('Corps de notification trop volumineux.');
+        err.statusCode = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(buf);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+function isTestProbePayload(rawBody, headers) {
+  const headerEventRaw = headers?.['x-webhook-event'];
+  const headerEvent = Array.isArray(headerEventRaw) ? headerEventRaw[0] : headerEventRaw;
+  if (String(headerEvent || '').trim() === 'webhook.test') {
+    return true;
+  }
+
+  try {
+    const parsed = JSON.parse(rawBody.toString('utf8'));
+    return parsed?.event === 'webhook.test';
+  } catch {
+    return false;
+  }
 }
 
 async function resolvePaymentRecord(admin, event) {
@@ -70,22 +122,62 @@ async function resolvePaymentRecord(admin, event) {
 }
 
 export default async function handler(req, res) {
+  // Sondes de disponibilité (sans effet de bord, sans fuite de secret)
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Allow', 'POST, GET, HEAD, OPTIONS');
+    return res.status(204).end();
+  }
+
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const statusPayload = {
+      ok: true,
+      endpoint: 'payments_webhook',
+      webhookSecretConfigured: hasWebhookSecret(),
+      databaseConfigured: Boolean(getSupabaseAdmin())
+    };
+    if (req.method === 'HEAD') {
+      return res.status(200).end();
+    }
+    return res.status(200).json(statusPayload);
+  }
+
   if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST, GET, HEAD, OPTIONS');
     return res.status(405).json({ success: false, error: 'Méthode non autorisée.' });
   }
 
   try {
-    const provider = getPaymentProvider({ requireWebhookSecret: true });
-    const admin = getSupabaseAdmin();
-    if (!admin) {
+    const rawBody = await readRawBody(req);
+
+    // Phase d'amorçage : avant que le secret ne soit généré par le tableau de bord,
+    // répondre 200 uniquement à la sonde webhook.test (aucune écriture, aucune activation).
+    // Tout autre événement est strictement refusé tant que PAYMENT_WEBHOOK_SECRET est absent.
+    if (!hasWebhookSecret()) {
+      if (isTestProbePayload(rawBody, req.headers)) {
+        logPaymentStep('webhook_test_probe_unconfigured', {
+          status: 'ok',
+          provider: 'reel',
+          note: 'webhook.test'
+        });
+        return res.status(200).json({
+          success: true,
+          received: 'webhook.test',
+          webhookSecretConfigured: false
+        });
+      }
+
+      logPaymentStep('webhook_rejected_no_secret', {
+        status: 'unconfigured',
+        note: 'PAYMENT_WEBHOOK_SECRET manquant'
+      });
       return res.status(503).json({
         success: false,
-        error: 'Base de données de paiement non configurée côté serveur.'
+        error: 'Secret webhook non configuré côté serveur.'
       });
     }
 
-    const rawBody = await readRawBody(req);
-    const event = await provider.handleWebhook({ rawBody, headers: req.headers });
+    // Une fois le secret configuré, toute requête POST (y compris webhook.test) doit être signée (HMAC-SHA256 + <= 300s).
+    const event = await gatewayProvider.handleWebhook({ rawBody, headers: req.headers });
 
     if (!event.valid) {
       logPaymentStep('webhook_rejected', {
@@ -105,8 +197,19 @@ export default async function handler(req, res) {
       note: event.eventType
     });
 
+    // Répondre immédiatement 200 au test signé, sans exiger la base de données ni toucher un abonnement
     if (event.eventType === 'webhook.test') {
       return res.status(200).json({ success: true, received: 'webhook.test' });
+    }
+
+    // Pour tout événement de transaction réel : exiger la configuration complète (API + Supabase service role)
+    const provider = getPaymentProvider({ requireWebhookSecret: true });
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      return res.status(503).json({
+        success: false,
+        error: 'Base de données de paiement non configurée côté serveur.'
+      });
     }
 
     // Idempotence d'événement webhook
@@ -124,6 +227,18 @@ export default async function handler(req, res) {
         status: 'duplicate'
       });
       return res.status(200).json({ success: true, duplicate: true });
+    }
+
+    if (eventLogErr) {
+      logPaymentStep('webhook_event_log_error', {
+        reference: event.reference,
+        status: 'error',
+        note: eventLogErr.message
+      });
+      return res.status(503).json({
+        success: false,
+        error: 'Base de données de paiement indisponible. Nouvelle tentative attendue.'
+      });
     }
 
     const payment = await resolvePaymentRecord(admin, event);
@@ -144,7 +259,18 @@ export default async function handler(req, res) {
     });
 
     if (verification.status === 'reussi') {
-      await activateSubscription(admin, { payment, verification });
+      const activation = await activateSubscription(admin, { payment, verification });
+      if (!activation.ok) {
+        logPaymentStep('webhook_activation_failed', {
+          reference: payment.reference,
+          status: 'rejected',
+          note: activation.reason
+        });
+        return res.status(500).json({
+          success: false,
+          error: 'Activation impossible pour le moment.'
+        });
+      }
     } else if (['echoue', 'annule', 'expire'].includes(verification.status)) {
       await admin
         .from('payments')

@@ -25,6 +25,16 @@ function getWebhookSecret() {
   return (process.env.PAYMENT_WEBHOOK_SECRET || process.env.SASPAY_WEBHOOK_SECRET || '').trim();
 }
 
+export function hasWebhookSecret() {
+  return Boolean(getWebhookSecret());
+}
+
+function getHeaderValue(headers, name) {
+  const val = headers?.[name];
+  if (Array.isArray(val)) return String(val[0] || '').trim();
+  return String(val || '').trim();
+}
+
 function normalizePhoneAndCountry(rawPhone) {
   const cleaned = String(rawPhone || '').replace(/[\s\-().]/g, '');
   if (!cleaned) return { phone: '', country: 'TG' };
@@ -247,12 +257,16 @@ export const gatewayProvider = {
       return { valid: false, statusCode: 503, error: 'Secret webhook non configuré côté serveur.' };
     }
 
-    const signature = headers['x-webhook-signature'];
-    const timestamp = headers['x-webhook-timestamp'];
-    const eventHeader = headers['x-webhook-event'];
+    const signature = getHeaderValue(headers, 'x-webhook-signature').toLowerCase();
+    const timestamp = getHeaderValue(headers, 'x-webhook-timestamp');
+    const eventHeader = getHeaderValue(headers, 'x-webhook-event');
 
     if (!signature || !timestamp) {
       return { valid: false, statusCode: 401, error: 'En-têtes de signature manquants.' };
+    }
+
+    if (!/^\d+$/.test(timestamp)) {
+      return { valid: false, statusCode: 401, error: 'Horodatage de notification invalide.' };
     }
 
     const tsNum = Number(timestamp);
@@ -260,10 +274,14 @@ export const gatewayProvider = {
       return { valid: false, statusCode: 401, error: 'Horodatage de notification expiré.' };
     }
 
+    if (!/^[0-9a-f]{64}$/.test(signature)) {
+      return { valid: false, statusCode: 401, error: 'Format de signature invalide.' };
+    }
+
     const signed = Buffer.concat([Buffer.from(`${timestamp}.`, 'utf8'), rawBody]);
     const expectedHex = crypto.createHmac('sha256', secret).update(signed).digest('hex');
 
-    const sigBuf = Buffer.from(String(signature).trim().toLowerCase(), 'utf8');
+    const sigBuf = Buffer.from(signature, 'utf8');
     const expBuf = Buffer.from(expectedHex, 'utf8');
     if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       return { valid: false, statusCode: 401, error: 'Signature de notification invalide.' };
@@ -284,10 +302,14 @@ export const gatewayProvider = {
       'transaction.cancelled': 'annule'
     };
 
+    const dedupeKey = data?.id
+      ? `${eventType}:${data.id}`
+      : `${eventType}:${timestamp}:${expectedHex.slice(0, 16)}`;
+
     return {
       valid: true,
       eventType,
-      eventKey: `${eventType}:${data?.id || timestamp}:${expectedHex.slice(0, 16)}`,
+      eventKey: dedupeKey,
       reference: data?.metadata?.stockpilot_reference || null,
       transactionId: data?.id || null,
       status: statusMap[eventType] || mapStatus(data?.status, null),
