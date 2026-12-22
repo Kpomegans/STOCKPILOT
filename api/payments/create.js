@@ -3,6 +3,7 @@ import { GENERIC_PAYMENT_METHODS, computePlanPricing } from '../../plans.config.
 import { validatePlanDowngrade } from '../_payments/gate.js';
 import { activateSubscription, getPaymentProvider, logPaymentStep } from '../_payments/index.js';
 import { getSupabaseAdmin, getUserCompanyId, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
+import { logAdminEvent } from '../lib/adminEvents.js';
 
 function parseBody(req) {
   if (!req.body) return {};
@@ -262,6 +263,23 @@ export default async function handler(req, res) {
       durationMonths: pricing.durationMonths,
       paymentMethod: safeMethod,
       provider: 'reel'
+    });
+
+    await logAdminEvent(admin, {
+      type: 'payment_created',
+      eventKey: `payment_${reference}`,
+      accountId: user.id,
+      accountType: 'user',
+      detail: {
+        reference,
+        plan: pricing.plan.id,
+        planName: pricing.plan.name,
+        amount: pricing.amountNumber,
+        currency: pricing.currency,
+        paymentMethod: safeMethod,
+        durationMonths: pricing.durationMonths
+      },
+      severity: 'info'
     });
 
     return res.status(201).json({

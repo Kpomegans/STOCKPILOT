@@ -5,6 +5,7 @@ import {
   hasWebhookSecret
 } from '../_payments/providers/gateway.js';
 import { getSupabaseAdmin } from '../_payments/supabaseAdmin.js';
+import { logAdminEvent } from '../lib/adminEvents.js';
 
 export const config = {
   api: {
@@ -266,11 +267,42 @@ export default async function handler(req, res) {
           status: 'rejected',
           note: activation.reason
         });
+        await logAdminEvent(admin, {
+          type: 'payment_failed',
+          eventKey: `payment_${payment.reference}_activation_failed`,
+          accountId: payment.user_id,
+          accountType: 'user',
+          detail: {
+            reference: payment.reference,
+            plan: payment.plan,
+            amount: payment.expected_amount,
+            reason: activation.reason
+          },
+          severity: 'error'
+        });
         return res.status(500).json({
           success: false,
           error: 'Activation impossible pour le moment.'
         });
       }
+
+      // Événement plateforme : paiement réussi + activation
+      await logAdminEvent(admin, {
+        type: 'payment_success',
+        eventKey: `payment_${payment.reference}`,
+        accountId: payment.user_id,
+        accountType: 'user',
+        detail: {
+          reference: payment.reference,
+          plan: payment.plan,
+          amount: payment.expected_amount,
+          currency: payment.currency,
+          paymentMethod: payment.payment_method,
+          planActivated: activation.plan,
+          durationMonths: activation.durationMonths
+        },
+        severity: 'info'
+      });
     } else if (['echoue', 'annule', 'expire'].includes(verification.status)) {
       await admin
         .from('payments')
@@ -282,6 +314,21 @@ export default async function handler(req, res) {
         })
         .eq('id', payment.id)
         .eq('status', 'en_attente');
+
+      // Événement plateforme : paiement échoué
+      await logAdminEvent(admin, {
+        type: 'payment_failed',
+        eventKey: `payment_${payment.reference}_${verification.status}`,
+        accountId: payment.user_id,
+        accountType: 'user',
+        detail: {
+          reference: payment.reference,
+          plan: payment.plan,
+          amount: payment.expected_amount,
+          status: verification.status
+        },
+        severity: 'warning'
+      });
     }
 
     return res.status(200).json({ success: true, status: verification.status });

@@ -50,6 +50,7 @@ import AuthPage from './pages/AuthPage';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
 import SubscriptionView from './components/SubscriptionView';
+import AdminConsole from './components/AdminConsole';
 import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
 import { canUse, checkLimit } from './lib/subscriptionGate.js';
 import './pages/AuthPage.css';
@@ -321,6 +322,40 @@ export default function App() {
   const currentUser = supabaseSession?.user;
   const currentUserId = currentUser?.id || 'guest';
   const hasCompanyName = Boolean(currentUser?.user_metadata?.company_name?.trim());
+  const [isSuperAdminUser, setIsSuperAdminUser] = useState(false);
+  const [superAdminChecked, setSuperAdminChecked] = useState(false);
+
+  // Vérifie si l'utilisateur courant est super administrateur (user_metadata ou table profiles)
+  useEffect(() => {
+    const checkSuperAdmin = async () => {
+      if (!currentUser) {
+        setIsSuperAdminUser(false);
+        setSuperAdminChecked(true);
+        return;
+      }
+      // 1. Vérifie d'abord le user_metadata (plus rapide, pas de requête BD)
+      if (currentUser?.user_metadata?.is_super_admin === true) {
+        setIsSuperAdminUser(true);
+        setSuperAdminChecked(true);
+        return;
+      }
+      // 2. Sinon, interroge la table profiles (RLS permet le SELECT propre)
+      try {
+        const { data: profile, error } = await supabase
+          .from('profiles')
+          .select('is_super_admin')
+          .eq('id', currentUser.id)
+          .single();
+        if (!error && profile && profile.is_super_admin === true) {
+          setIsSuperAdminUser(true);
+        }
+      } catch {
+        // ignoré en silence
+      }
+      setSuperAdminChecked(true);
+    };
+    checkSuperAdmin();
+  }, [currentUser, supabase]);
   const userCompany = currentUser?.user_metadata?.company_name?.trim() || 'Ma Boutique';
 
   // TOUT COMPTE COMMENCE STRICTEMENT À ZÉRO (0 FCFA, 0 VENTE, 0 PRODUIT)
@@ -2520,8 +2555,17 @@ export default function App() {
       )}
 
       {/* =========================================================
-          VUE 5 : PLUS / CLIENTS ET PARAMÈTRES
+          VUE ADMIN : CONSOLE SUPER ADMINISTRATEUR
+          Route dédiée /admin — protégée côté serveur (403 si non super_admin)
+          Jamais affichée dans le menu client classique
           ========================================================= */}
+      {currentTab === 'admin' && (
+        <AdminConsole
+          onLogout={handleSignOut}
+          currentUser={currentUser}
+        />
+      )}
+
       {currentTab === 'plus' && (
         <main className="fullwidth-layout">
           {/* CARTE ACCÈS DIRECT ABONNEMENT & FORMULES */}
@@ -3231,6 +3275,18 @@ export default function App() {
           </svg>
           <span>Plus</span>
         </button>
+
+        {isSuperAdminUser && (
+          <button
+            className="nav-btn-admin"
+            aria-current={currentTab === 'admin' ? 'page' : undefined}
+            onClick={() => setCurrentTab('admin')}
+            title="Console Administrateur (Super Admin)"
+          >
+            <Shield size={20} />
+            <span>Admin</span>
+          </button>
+        )}
       </nav>
 
       {/* MODAL SÉLECTEUR DE PROFIL RESPONSIVE & MOBILE-FIRST */}
