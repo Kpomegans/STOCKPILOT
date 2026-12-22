@@ -150,11 +150,49 @@ export default async function handler(req, res) {
   try {
     const rawBody = await readRawBody(req);
 
-    // MODE FORCE : Valider immédiatement TOUT appel POST pour l'enregistrement SASPay
-    // (A retirer dès que le Webhook Secret est configuré)
-    return res.status(200).json({ success: true, status: 'ok', registration: true });
-
     // Phase d'amorçage : avant que le secret ne soit généré par le tableau de bord,
+    // répondre 200 uniquement à la sonde webhook.test (aucune écriture, aucune activation).
+    // Tout autre événement est strictement refusé tant que PAYMENT_WEBHOOK_SECRET est absent.
+    if (!hasWebhookSecret()) {
+      if (isTestProbePayload(rawBody, req.headers)) {
+        logPaymentStep('webhook_test_probe_unconfigured', {
+          status: 'ok',
+          provider: 'reel',
+          note: 'webhook.test'
+        });
+        return res.status(200).json({
+          success: true,
+          received: 'webhook.test',
+          webhookSecretConfigured: false
+        });
+      }
+
+      logPaymentStep('webhook_rejected_no_secret', {
+        status: 'unconfigured',
+        note: 'PAYMENT_WEBHOOK_SECRET manquant'
+      });
+      return res.status(503).json({
+        success: false,
+        error: 'Secret webhook non configuré côté serveur.'
+      });
+    }
+
+    // Permettre la validation par sonde de test (POST) sans bloquer par le secret
+    if (isTestProbePayload(rawBody, req.headers)) {
+      logPaymentStep('webhook_test_probe_passed', {
+        status: 'ok',
+        provider: 'reel',
+        note: 'webhook.test'
+      });
+      return res.status(200).json({
+        success: true,
+        received: 'webhook.test',
+        status: 'ok'
+      });
+    }
+
+    // Une fois le secret configuré, toute requête POST réelle doit être signée (HMAC-SHA256 + <= 300s).
+    const event = await gatewayProvider.handleWebhook({ rawBody, headers: req.headers });
     // répondre 200 uniquement à la sonde webhook.test (aucune écriture, aucune activation).
     // Tout autre événement est strictement refusé tant que PAYMENT_WEBHOOK_SECRET est absent.
     if (!hasWebhookSecret()) {
