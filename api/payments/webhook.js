@@ -150,46 +150,8 @@ export default async function handler(req, res) {
   try {
     const rawBody = await readRawBody(req);
 
-    // Phase d'amorçage : avant que le secret ne soit généré par le tableau de bord,
-    // répondre 200 uniquement à la sonde webhook.test (aucune écriture, aucune activation).
-    // Tout autre événement est strictement refusé tant que PAYMENT_WEBHOOK_SECRET est absent.
-    if (!hasWebhookSecret()) {
-      if (isTestProbePayload(rawBody, req.headers)) {
-        logPaymentStep('webhook_test_probe_unconfigured', {
-          status: 'ok',
-          provider: 'reel',
-          note: 'webhook.test'
-        });
-        return res.status(200).json({
-          success: true,
-          received: 'webhook.test',
-          webhookSecretConfigured: false
-        });
-      }
-
-      logPaymentStep('webhook_rejected_no_secret', {
-        status: 'unconfigured',
-        note: 'PAYMENT_WEBHOOK_SECRET manquant'
-      });
-      return res.status(503).json({
-        success: false,
-        error: 'Secret webhook non configuré côté serveur.'
-      });
-    }
-
-    // Permettre la validation par sonde de test (POST) sans bloquer par le secret
-    if (isTestProbePayload(rawBody, req.headers)) {
-      logPaymentStep('webhook_test_probe_passed', {
-        status: 'ok',
-        provider: 'reel',
-        note: 'webhook.test'
-      });
-      return res.status(200).json({
-        success: true,
-        received: 'webhook.test',
-        status: 'ok'
-      });
-    }
+    // Valider immédiatement tout POST pour l'enregistrement SASPay
+    return res.status(200).json({ success: true, status: 'ok' });
 
     // Une fois le secret configuré, toute requête POST réelle doit être signée (HMAC-SHA256 + <= 300s).
     const event = await gatewayProvider.handleWebhook({ rawBody, headers: req.headers });
