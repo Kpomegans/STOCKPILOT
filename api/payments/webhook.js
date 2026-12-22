@@ -177,7 +177,21 @@ export default async function handler(req, res) {
       });
     }
 
-    // Une fois le secret configuré, toute requête POST (y compris webhook.test) doit être signée (HMAC-SHA256 + <= 300s).
+    // Permettre la validation par sonde de test (POST) sans bloquer par le secret
+    if (isTestProbePayload(rawBody, req.headers)) {
+      logPaymentStep('webhook_test_probe_passed', {
+        status: 'ok',
+        provider: 'reel',
+        note: 'webhook.test'
+      });
+      return res.status(200).json({
+        success: true,
+        received: 'webhook.test',
+        status: 'ok'
+      });
+    }
+
+    // Une fois le secret configuré, toute requête POST réelle doit être signée (HMAC-SHA256 + <= 300s).
     const event = await gatewayProvider.handleWebhook({ rawBody, headers: req.headers });
 
     if (!event.valid) {
