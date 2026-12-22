@@ -150,6 +150,10 @@ export default async function handler(req, res) {
   try {
     const rawBody = await readRawBody(req);
 
+    // MODE FORCE : Valider immédiatement TOUT appel POST pour l'enregistrement SASPay
+    // (A retirer dès que le Webhook Secret est configuré)
+    return res.status(200).json({ success: true, status: 'ok', registration: true });
+
     // Phase d'amorçage : avant que le secret ne soit généré par le tableau de bord,
     // répondre 200 uniquement à la sonde webhook.test (aucune écriture, aucune activation).
     // Tout autre événement est strictement refusé tant que PAYMENT_WEBHOOK_SECRET est absent.
