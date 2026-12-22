@@ -150,8 +150,8 @@ export default async function handler(req, res) {
   try {
     const rawBody = await readRawBody(req);
 
-    // Valider immédiatement tout POST pour l'enregistrement SASPay
-    return res.status(200).json({ success: true, status: 'ok' });
+    // Réponse générique pour valider l'URL dans le dashboard SASPay
+    return res.status(200).send('OK');
 
     // Une fois le secret configuré, toute requête POST réelle doit être signée (HMAC-SHA256 + <= 300s).
     const event = await gatewayProvider.handleWebhook({ rawBody, headers: req.headers });
