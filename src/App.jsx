@@ -42,7 +42,8 @@ import {
   Database,
   LogOut,
   RotateCcw,
-  Smartphone
+  Smartphone,
+  Menu
 } from 'lucide-react';
 import './App.css';
 import { supabase } from './lib/supabase';
@@ -286,6 +287,7 @@ export default function App() {
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showSideMenu, setShowSideMenu] = useState(false);
   const [dbStatus, setDbStatus] = useState('connecting'); // 'connected' | 'offline' | 'connecting'
 
   // --- ABONNEMENT & RETOUR DE PAIEMENT ---
@@ -670,7 +672,7 @@ export default function App() {
   useEffect(() => {
     if (!supabaseSession || !hasCompanyName) return;
     if (pendingReturnRef) {
-      setCurrentTab('abonnement');
+      setCurrentTab('parametres');
       if (window.location.search.includes('payment_ref=')) {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
@@ -679,7 +681,7 @@ export default function App() {
     try {
       const savedPending = localStorage.getItem(`sp_u_${currentUserId}_pending_payment`);
       if (savedPending) {
-        setCurrentTab('abonnement');
+        setCurrentTab('parametres');
       }
     } catch {}
   }, [supabaseSession, hasCompanyName, pendingReturnRef, currentUserId]);
@@ -1411,6 +1413,15 @@ export default function App() {
       {/* HEADER PRINCIPAL : STYLE FIDÈLE À LA MAQUETTE */}
       <header id="dh">
         <div className="top">
+          <button
+            className="ib"
+            onClick={() => setShowSideMenu(true)}
+            aria-label="Ouvrir le menu"
+            title="Menu"
+            style={{ marginRight: 8 }}
+          >
+            <Menu size={20} />
+          </button>
           <div
             className="logo"
             onClick={() => setCurrentTab('accueil')}
@@ -1427,35 +1438,18 @@ export default function App() {
           </div>
 
           <div className="header-actions">
-            <button className="ib" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Changer de thème">
-              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-            </button>
-            <button className="ib" onClick={() => setHideAmounts(!hideAmounts)} aria-label="Masquer montants">
-              {hideAmounts ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-            <button className="ib" onClick={() => showToast('Aucune nouvelle notification')} aria-label="Notifications">
-              <Bell size={18} />
-              <span className="dot"></span>
-            </button>
-            {/* Bouton de remise à zéro totale */}
+            {/* Icône unique : voir les plans disponibles */}
             <button
               className="ib"
-              onClick={handleResetAllData}
-              aria-label="Réinitialiser toutes les données"
-              title="Remettre tout à zéro (0 FCFA, 0 vente, 0 produit)"
-              style={{ color: '#eab308' }}
+              onClick={() => {
+                setInitialSubPlan(null);
+                setInitialSubStep('plans');
+                setCurrentTab('parametres');
+              }}
+              aria-label="Voir les plans disponibles"
+              title="Voir les plans d'abonnement"
             >
-              <RotateCcw size={18} />
-            </button>
-            {/* Bouton de déconnexion */}
-            <button
-              className="ib"
-              onClick={() => setShowLogoutModal(true)}
-              aria-label="Se déconnecter"
-              title={`Déconnecter (${supabaseSession?.user?.email || ''})`}
-              style={{ color: 'rgba(239,68,68,0.8)' }}
-            >
-              <LogOut size={18} />
+              <Crown size={18} />
             </button>
           </div>
         </div>
@@ -1504,7 +1498,7 @@ export default function App() {
             onClick={() => {
               setInitialSubPlan(null);
               setInitialSubStep('plans');
-              setCurrentTab('abonnement');
+              setCurrentTab('parametres');
             }}
             style={{
               border: 0,
@@ -1605,7 +1599,7 @@ export default function App() {
               onClick={() => {
                 setInitialSubPlan(subscriptionInfo.plan !== 'essai' ? subscriptionInfo.plan : 'pro');
                 setInitialSubStep(subscriptionInfo.state === 'essai' ? 'plans' : 'summary');
-                setCurrentTab('abonnement');
+                setCurrentTab('parametres');
               }}
               style={{
                 background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#054a29',
@@ -1624,75 +1618,8 @@ export default function App() {
           ========================================================= */}
       {currentTab === 'accueil' && (
         <main className="dashboard-grid">
-          {/* BANDEAU INFORMATION PLANS D'ABONNEMENT & ACCÈS RAPIDE */}
-          <div
-            className="card"
-            style={{
-              gridColumn: '1 / -1',
-              border:
-                subscriptionInfo.state === 'lecture_seule'
-                  ? '1.5px solid rgba(239, 68, 68, 0.45)'
-                  : '1.5px solid rgba(5, 150, 105, 0.35)',
-              background:
-                subscriptionInfo.state === 'lecture_seule'
-                  ? 'rgba(239, 68, 68, 0.06)'
-                  : 'rgba(5, 150, 105, 0.05)'
-            }}
-          >
-            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className="av" style={{ background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#059669', color: '#fff' }}>
-                  <Crown size={18} />
-                </span>
-                <div>
-                  <b style={{ fontSize: 15, color: 'var(--ink)' }}>
-                    {subscriptionInfo.state === 'actif'
-                      ? `Abonnement ${subscriptionInfo.planName} actif (${subscriptionInfo.daysRemaining} j restants)`
-                      : subscriptionInfo.state === 'lecture_seule'
-                        ? 'Mode lecture seule — Renouvelez pour continuer'
-                        : `Formules StockPilot · ${subscriptionInfo.planName} (${subscriptionInfo.daysRemaining} j)`}
-                  </b>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--mute)' }}>
-                    Starter {fmt(3000)} FCFA/mois · Pro {fmt(5000)} FCFA/mois · Business {fmt(15000)} FCFA/mois
-                  </p>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {PLAN_LIST.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="qb"
-                    onClick={() => {
-                      setInitialSubPlan(p.id);
-                      setInitialSubStep('summary');
-                      setCurrentTab('abonnement');
-                    }}
-                    style={{
-                      background: p.recommended ? '#059669' : 'var(--card)',
-                      color: p.recommended ? '#fff' : 'var(--ink)',
-                      border: '1px solid var(--line)',
-                      fontSize: 12
-                    }}
-                  >
-                    {p.name} · {fmt(p.monthlyPrice)} F
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="qb"
-                  onClick={() => {
-                    setInitialSubPlan(null);
-                    setInitialSubStep('plans');
-                    setCurrentTab('abonnement');
-                  }}
-                  style={{ background: 'var(--blue)', color: '#fff', fontSize: 12 }}
-                >
-                  Voir les plans
-                </button>
-              </div>
-            </div>
-          </div>
+          {/* Les plans/abonnements sont désormais dans l'onglet Paramètres */}
+
 
           {/* CARTE DE BIENVENUE SI COMPTE VIERGE (0 PRODUIT) */}
           {products.length === 0 && (
@@ -1794,17 +1721,7 @@ export default function App() {
               Entrée
             </button>
 
-            <button
-              onClick={() => {
-                if (requireFeature('barcodeScanner', 'Scanner réservé au plan Pro')) {
-                  setShowScannerModal(true);
-                }
-              }}
-              title="Scanner code-barres"
-            >
-              <span><ScanBarcode size={22} strokeWidth={2.4} /></span>
-              Scanner
-            </button>
+            {/* Bouton Scanner retiré à la demande */}
 
             <button onClick={() => setCurrentTab('stock')} title="Inventaire">
               <span><ClipboardList size={22} strokeWidth={2.4} /></span>
@@ -2059,8 +1976,8 @@ export default function App() {
               <span className="tag ok">{products.length} articles</span>
             </div>
 
-            <div className="search-bar-wrap" style={{ marginTop: 12, marginBottom: 14, display: 'flex', gap: 8 }}>
-              <div style={{ position: 'relative', flex: 1 }}>
+            <div className="search-bar-wrap" style={{ marginTop: 12, marginBottom: 14 }}>
+              <div style={{ position: 'relative', width: '100%' }}>
                 <Search size={16} className="search-icon-inside" />
                 <input
                   className="fld fld-with-icon"
@@ -2069,28 +1986,6 @@ export default function App() {
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
-              <button
-                className="qb"
-                onClick={() => {
-                  if (requireFeature('barcodeScanner', 'Scanner réservé au plan Pro')) {
-                    setShowScannerModal(true);
-                  }
-                }}
-                title="Biper un article avec le scanner"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '0 12px',
-                  background: 'var(--yellow)',
-                  color: '#111',
-                  fontWeight: 700,
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <ScanBarcode size={18} />
-                <span className="hide-mobile-sm">Scanner</span>
-              </button>
             </div>
 
             {products.length === 0 ? (
@@ -2589,7 +2484,7 @@ export default function App() {
                 onClick={() => {
                   setInitialSubPlan(null);
                   setInitialSubStep('plans');
-                  setCurrentTab('abonnement');
+                  setCurrentTab('parametres');
                 }}
               >
                 Gérer mon abonnement
@@ -2628,7 +2523,7 @@ export default function App() {
                   onClick={() => {
                     setInitialSubPlan('pro');
                     setInitialSubStep('plans');
-                    setCurrentTab('abonnement');
+                    setCurrentTab('parametres');
                   }}
                 >
                   Passer au plan supérieur
@@ -2715,7 +2610,7 @@ export default function App() {
                       onClick={() => {
                         setInitialSubPlan('business');
                         setInitialSubStep('plans');
-                        setCurrentTab('abonnement');
+                        setCurrentTab('parametres');
                       }}
                     >
                       Passer au plan supérieur
@@ -2955,7 +2850,7 @@ export default function App() {
       {/* =========================================================
           VUE 6 : ABONNEMENT & PAIEMENT SÉCURISÉ
           ========================================================= */}
-      {currentTab === 'abonnement' && (
+      {(currentTab === 'parametres' || currentTab === 'abonnement') && (
         <SubscriptionView
           key={`${initialSubPlan || 'sub'}-${initialSubStep}`}
           session={supabaseSession}
@@ -3019,7 +2914,7 @@ export default function App() {
                 setInitialSubPlan(upgradePrompt.targetPlan || 'pro');
                 setInitialSubStep('plans');
                 setUpgradePrompt(null);
-                setCurrentTab('abonnement');
+                setCurrentTab('parametres');
               }}
             >
               Passer au plan supérieur
@@ -3252,13 +3147,13 @@ export default function App() {
         </button>
 
         <button
-          className="nav-btn-abonnement"
-          aria-current={currentTab === 'abonnement' ? 'page' : undefined}
-          onClick={() => setCurrentTab('abonnement')}
-          title="Formules et abonnement"
+          className="nav-btn-parametres"
+          aria-current={currentTab === 'parametres' || currentTab === 'abonnement' ? 'page' : undefined}
+          onClick={() => setCurrentTab('parametres')}
+          title="Paramètres et abonnement"
         >
-          <Crown size={20} />
-          <span>Abonnement</span>
+          <Settings size={20} />
+          <span>Paramètres</span>
         </button>
 
         <button
@@ -3929,6 +3824,110 @@ export default function App() {
         isInAppBrowser={isInAppBrowser}
         onClose={closeGuide}
       />
+
+      {/* Tiroir menu latéral */}
+      {showSideMenu && (
+        <>
+          <div
+            className="ov"
+            onClick={() => setShowSideMenu(false)}
+            style={{ background: 'rgba(0,0,0,0.45)', zIndex: 1000 }}
+          />
+          <div
+            className="card"
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              bottom: 0,
+              width: 'min(320px, 85vw)',
+              zIndex: 1001,
+              borderRadius: '0 16px 16px 0',
+              padding: 20,
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0 }}>Menu</h3>
+              <button className="ib" onClick={() => setShowSideMenu(false)} aria-label="Fermer">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg)', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700 }}>
+                {(supabaseSession?.user?.email || 'U')[0].toUpperCase()}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {supabaseSession?.user?.user_metadata?.company_name || supabaseSession?.user?.email || 'Compte'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {supabaseSession?.user?.email || 'Non connecté'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              className="cta"
+              style={{ background: '#059669', color: '#fff' }}
+              onClick={() => {
+                setShowSideMenu(false);
+                setTheme(theme === 'dark' ? 'light' : 'dark');
+              }}
+            >
+              {theme === 'dark' ? 'Thème clair' : 'Thème sombre'}
+            </button>
+
+            <button
+              className="cta"
+              style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+              onClick={() => {
+                setShowSideMenu(false);
+                setHideAmounts(!hideAmounts);
+              }}
+            >
+              {hideAmounts ? 'Afficher les montants' : 'Masquer les montants'}
+            </button>
+
+            <button
+              className="cta"
+              style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+              onClick={() => {
+                setShowSideMenu(false);
+                showToast('Aucune nouvelle notification');
+              }}
+            >
+              Notifications
+            </button>
+
+            <button
+              className="cta"
+              style={{ background: '#eab308', color: '#fff' }}
+              onClick={() => {
+                setShowSideMenu(false);
+                handleResetAllData();
+              }}
+            >
+              Réinitialiser les données
+            </button>
+
+            <button
+              className="cta"
+              style={{ background: '#ef4444', color: '#fff' }}
+              onClick={() => {
+                setShowSideMenu(false);
+                setShowLogoutModal(true);
+              }}
+            >
+              Se déconnecter
+            </button>
+          </div>
+        </>
+      )}
 
       <div className={`toast ${toast ? 'on' : ''}`}>{toast}</div>
     </div>

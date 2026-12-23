@@ -552,8 +552,11 @@ h2 {
 .search-icon-inside {
   position: absolute;
   left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--mute);
   pointer-events: none;
+  z-index: 1;
 }
 
 .fld-with-icon {
@@ -1118,7 +1121,7 @@ nav .sell:active em {
   .nav-btn-sell { order: 2; }
   .nav-btn-stock { order: 3; }
   .nav-btn-reports { order: 4; }
-  .nav-btn-abonnement { order: 5; display: flex !important; }
+  .nav-btn-parametres { order: 5; display: flex !important; }
   .nav-btn-plus { order: 6; }
 
   nav button {
@@ -1886,7 +1889,7 @@ h2, .card h2 {
 /* ========================================================
    MODULE ABONNEMENT & FORMULES SAAS
    ======================================================== */
-.nav-btn-abonnement {
+.nav-btn-parametres {
   display: none;
 }
 

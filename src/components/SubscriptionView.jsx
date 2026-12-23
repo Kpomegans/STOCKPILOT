@@ -418,7 +418,7 @@ export default function SubscriptionView({
               {subscription?.state === 'lecture_seule' ? <Lock size={20} /> : <Crown size={20} />}
             </span>
             <div>
-              <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4, color: stateBannerConfig.color }}>
+              <span style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5, color: '#fff', background: stateBannerConfig.color, padding: '2px 8px', borderRadius: 4, display: 'inline-block' }}>
                 Mon abonnement · {companyName}
               </span>
               <h2 style={{ margin: '2px 0 0', color: 'var(--ink)', fontSize: 17 }}>
