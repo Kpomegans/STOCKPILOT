@@ -410,21 +410,21 @@ export default function SubscriptionView({
         }}
       >
         <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flex: 1, minWidth: 220 }}>
             <span
               className="av"
-              style={{ background: stateBannerConfig.color, color: '#fff', width: 42, height: 42 }}
+              style={{ background: stateBannerConfig.color, color: '#fff', width: 42, height: 42, flexShrink: 0, marginTop: 2 }}
             >
               {subscription?.state === 'lecture_seule' ? <Lock size={20} /> : <Crown size={20} />}
             </span>
-            <div>
-              <span style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5, color: '#fff', background: stateBannerConfig.color, padding: '2px 8px', borderRadius: 4, display: 'inline-block' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5, color: '#fff', background: stateBannerConfig.color, padding: '3px 8px', borderRadius: 4, alignSelf: 'flex-start' }}>
                 Mon abonnement · {companyName}
               </span>
-              <h2 style={{ margin: '2px 0 0', color: 'var(--ink)', fontSize: 17 }}>
+              <h2 style={{ margin: 0, color: 'var(--ink)', fontSize: 16, fontWeight: 700, lineHeight: 1.3 }}>
                 {stateBannerConfig.title}
               </h2>
-              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)', lineHeight: 1.45 }}>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--mute)', lineHeight: 1.45 }}>
                 {stateBannerConfig.desc}
               </p>
             </div>
