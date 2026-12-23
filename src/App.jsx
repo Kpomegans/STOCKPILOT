@@ -2466,13 +2466,13 @@ export default function App() {
           {/* CARTE ACCÈS DIRECT ABONNEMENT & FORMULES */}
           <div className="card" style={{ marginBottom: 14, border: '1.5px solid rgba(5, 150, 105, 0.35)', background: 'rgba(5, 150, 105, 0.05)' }}>
             <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className="av" style={{ background: '#059669', color: '#fff' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <span className="av" style={{ background: '#059669', color: '#fff', flexShrink: 0, marginTop: 2 }}>
                   <Crown size={18} />
                 </span>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>Mon Abonnement & Formules</h2>
-                  <span style={{ fontSize: 12, color: 'var(--mute)' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <h2 style={{ margin: 0, fontSize: 16, lineHeight: 1.2 }}>Mon Abonnement & Formules</h2>
+                  <span style={{ fontSize: 12, color: 'var(--mute)', lineHeight: 1.4 }}>
                     Statut : <b>{subscriptionInfo.planName}</b> · Starter 3 000 / Pro 5 000 / Business 15 000 FCFA
                   </span>
                 </div>
