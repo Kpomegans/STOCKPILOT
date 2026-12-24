@@ -52,6 +52,7 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
 import SubscriptionView from './components/SubscriptionView';
 import AdminConsole from './components/AdminConsole';
+import { AiAssistantView } from './components/AiAssistantView';
 import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
 import { canUse, checkLimit } from './lib/subscriptionGate.js';
 import './pages/AuthPage.css';
@@ -2492,6 +2493,44 @@ export default function App() {
             </div>
           </div>
 
+          {/* ACCÈS DIRECT IA COPILOTE (BETA/PREMIUM) */}
+          <div className="card" style={{ marginBottom: 14, border: '1.5px solid rgba(23, 23, 245, 0.2)', background: 'rgba(23, 23, 245, 0.03)' }}>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <span className="av" style={{ background: 'var(--blue)', color: '#fff', flexShrink: 0, marginTop: 2 }}>
+                  <Sparkles size={18} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h2 style={{ margin: 0, fontSize: 16, lineHeight: 1.2 }}>StockPilot IA Copilote</h2>
+                    <span style={{ background: '#FFD400', color: '#17213D', fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 10 }}>NOUVEAU</span>
+                  </div>
+                  <span style={{ fontSize: 12, color: 'var(--mute)', lineHeight: 1.4 }}>
+                    Analyses prédictives, tendances de vente et assistant intelligent.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="cta"
+                style={{ width: 'auto', margin: 0, padding: '10px 16px', fontSize: 13, background: 'var(--blue)' }}
+                onClick={() => {
+                  if (!canUse(subscriptionInfo, 'ai_copilot')) {
+                    setUpgradePrompt({
+                      title: 'Module IA & Prédictions Avancées',
+                      message: "L'intelligence artificielle prédictive et le copilote intelligent sont inclus dans les plans Pro et Business.",
+                      targetPlan: 'pro'
+                    });
+                    return;
+                  }
+                  setCurrentTab('ai');
+                }}
+              >
+                Ouvrir l'Assistant IA
+              </button>
+            </div>
+          </div>
+
           {prioritySupportAllowed && (
             <div className="card" style={{ marginBottom: 14, border: '1px solid rgba(5, 150, 105, 0.35)' }}>
               <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -2848,6 +2887,19 @@ export default function App() {
       )}
 
       {/* =========================================================
+          VUE IA : ASSISTANT ET PRÉVISIONS
+          ========================================================= */}
+      {currentTab === 'ai' && (
+        <main style={{ padding: '0 16px 120px' }}>
+          <AiAssistantView
+            products={products}
+            sales={newSales}
+            notify={showToast}
+          />
+        </main>
+      )}
+
+      {/* =========================================================
           VUE 6 : ABONNEMENT & PAIEMENT SÉCURISÉ
           ========================================================= */}
       {(currentTab === 'parametres' || currentTab === 'abonnement') && (
@@ -3144,6 +3196,27 @@ export default function App() {
             <path d="M18 17V9M13 17V5M8 17v-3"/>
           </svg>
           <span>Rapports</span>
+        </button>
+
+        <button
+          className="nav-btn-ai"
+          aria-current={currentTab === 'ai' ? 'page' : undefined}
+          onClick={() => {
+            if (!canUse(subscriptionInfo, 'ai_copilot')) {
+              setUpgradePrompt({
+                title: 'Module IA & Prédictions Avancées',
+                message: "L'intelligence artificielle prédictive et le copilote intelligent sont inclus dans les plans Pro et Business. Passez à la vitesse supérieure pour automatiser vos réapprovisionnements.",
+                targetPlan: 'pro'
+              });
+              return;
+            }
+            setCurrentTab('ai');
+          }}
+          title="StockPilot IA & Prédictions"
+          style={{ position: 'relative' }}
+        >
+          <Sparkles size={20} color="#FFD400" />
+          <span>IA Copilote</span>
         </button>
 
         <button
