@@ -1582,9 +1582,11 @@ export default function App() {
         currentTab !== 'abonnement' && (
           <div
             style={{
+              position: 'relative',
+              zIndex: 1,
               maxWidth: 1120,
-              margin: '12px auto 0',
-              padding: '12px 16px',
+              margin: '12px 12px 14px',
+              padding: '12px 14px',
               borderRadius: 14,
               display: 'flex',
               alignItems: 'center',
@@ -1632,7 +1634,10 @@ export default function App() {
                 background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#054a29',
                 color: '#fff',
                 fontWeight: 700,
-                padding: '8px 14px'
+                padding: '9px 14px',
+                minHeight: 40,
+                flexShrink: 0,
+                whiteSpace: 'nowrap'
               }}
             >
               {subscriptionInfo.state === 'essai' ? 'Choisir un plan' : 'Renouveler'}
