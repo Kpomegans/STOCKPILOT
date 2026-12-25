@@ -99,6 +99,20 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
     }
   }, [mode, session]);
 
+  // --- GESTION DES ERREURS HASH (Lien expiré, etc.) ---
+  useEffect(() => {
+    const handleHashError = () => {
+      const hash = window.location.hash;
+      if (hash && hash.includes('error_code=otp_expired')) {
+        setError("Ce lien de connexion a expiré. Veuillez demander un nouveau lien.");
+        setShowResetPrompt(true);
+        // Nettoyer le hash pour ne pas le retraiter
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    };
+    handleHashError();
+  }, []);
+
   const toggleTheme = () => {
     setIsDark(!isDark);
   };
