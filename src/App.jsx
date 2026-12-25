@@ -1579,20 +1579,11 @@ export default function App() {
         subscriptionInfo.state === 'grace' ||
         subscriptionInfo.reminderLevel === 'J-3' ||
         subscriptionInfo.reminderLevel === 'J-1') &&
-        currentTab !== 'abonnement' && (
+        currentTab !== 'abonnement' &&
+        currentTab !== 'parametres' && (
           <div
+            className="sp-reminder-banner"
             style={{
-              position: 'relative',
-              zIndex: 1,
-              maxWidth: 1120,
-              margin: '12px 12px 14px',
-              padding: '12px 14px',
-              borderRadius: 14,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 10,
               background:
                 subscriptionInfo.state === 'lecture_seule'
                   ? 'rgba(239, 68, 68, 0.12)'

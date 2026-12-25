@@ -225,6 +225,24 @@ header {
   border-radius: 99px;
 }
 
+.sp-reminder-banner {
+  position: relative;
+  z-index: 2;
+  max-width: 1120px;
+  margin: 14px 14px 16px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sp-reminder-banner + main {
+  margin-top: 0 !important;
+}
+
 main {
   padding: 0 14px;
   margin-top: -52px;
@@ -1059,6 +1077,14 @@ nav .sell:active em {
   header {
     border-radius: 0 0 32px 32px;
     padding: calc(24px + env(safe-area-inset-top, 0px)) 40px 84px;
+  }
+
+  .sp-reminder-banner {
+    margin: 18px 40px 18px;
+  }
+
+  .sp-reminder-banner + main {
+    margin-top: 0 !important;
   }
 
   main {

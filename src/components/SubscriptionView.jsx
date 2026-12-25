@@ -71,7 +71,8 @@ export default function SubscriptionView({
       : 'pro');
 
   // Étapes internes : 'plans' | 'summary' | 'result'
-  const [step, setStep] = useState(initialPlan && initialStep === 'summary' ? 'summary' : 'plans');
+  const [step, setStep] = useState('plans');
+  const [loadingPlanId, setLoadingPlanId] = useState(null);
   const [selectedPlan, setSelectedPlan] = useState(resolvedDefaultPlan);
   const [selectedDuration, setSelectedDuration] = useState('mensuel');
   const [selectedMethod, setSelectedMethod] = useState('Mobile Money');
@@ -272,13 +273,16 @@ export default function SubscriptionView({
     }
 
     setSelectedPlan(planId);
-    setStep('summary');
+    await handleStartPayment(planId);
   };
 
-  const handleStartPayment = async () => {
+  const handleStartPayment = async (planIdOverride = null) => {
     if (creatingPayment) return;
+    const targetPlanId = typeof planIdOverride === 'string' ? planIdOverride : selectedPlan;
     setPayError('');
+    setPlanChoiceError('');
     setCreatingPayment(true);
+    setLoadingPlanId(targetPlanId);
 
     try {
       const durationObj = getDurationConfig(selectedDuration);
@@ -289,7 +293,7 @@ export default function SubscriptionView({
           Authorization: `Bearer ${session?.access_token || ''}`
         },
         body: JSON.stringify({
-          plan: selectedPlan,
+          plan: targetPlanId,
           duration: durationObj.id,
           durationMonths: durationObj.months,
           paymentMethod: selectedMethod,
@@ -300,7 +304,9 @@ export default function SubscriptionView({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.payment) {
-        setPayError(data?.error || 'Impossible de préparer le paiement sécurisé pour le moment.');
+        const msg = data?.error || 'Impossible de préparer le paiement sécurisé pour le moment.';
+        setPayError(msg);
+        setPlanChoiceError(msg);
         return;
       }
 
@@ -317,12 +323,17 @@ export default function SubscriptionView({
       if (paymentObj.paymentUrl) {
         window.location.assign(paymentObj.paymentUrl);
       } else {
-        setPayError('Lien de paiement sécurisé indisponible.');
+        const msg = 'Lien de paiement sécurisé indisponible.';
+        setPayError(msg);
+        setPlanChoiceError(msg);
       }
     } catch {
-      setPayError('Impossible de joindre le serveur de paiement. Vérifiez votre connexion.');
+      const msg = 'Impossible de joindre le serveur de paiement. Vérifiez votre connexion.';
+      setPayError(msg);
+      setPlanChoiceError(msg);
     } finally {
       setCreatingPayment(false);
+      setLoadingPlanId(null);
     }
   };
 
@@ -560,15 +571,19 @@ export default function SubscriptionView({
                   <button
                     type="button"
                     className="cta"
+                    disabled={creatingPayment}
                     onClick={() => handleChoosePlan(plan.id)}
                     style={{
                       marginTop: 18,
+                      minHeight: 46,
+                      padding: '12px 16px',
+                      opacity: creatingPayment && loadingPlanId !== plan.id ? 0.6 : 1,
                       background: plan.recommended
                         ? 'linear-gradient(135deg, #054a29, #097341)'
                         : 'var(--blue)'
                     }}
                   >
-                    {ctaLabel}
+                    {loadingPlanId === plan.id ? 'Redirection vers le paiement…' : ctaLabel}
                   </button>
                 </div>
               );
