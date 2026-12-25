@@ -395,33 +395,121 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
     }
   };
 
-  // --- GOOGLE OAUTH ---
-  // Redirige l'utilisateur vers la page de connexion Google via Supabase Auth.
-  // La redirection se fait vers window.location.origin après authentification réussie.
+  // --- GOOGLE OAUTH / GOOGLE IDENTITY SERVICES (GRATUIT, SANS DOMAINE SUPABASE VISIBLE) ---
+  // Si VITE_GOOGLE_CLIENT_ID est défini, utilise Google Identity Services (signInWithIdToken)
+  // pour éviter d'afficher vdxztgrzzuatksbacgny.supabase.co sur l'écran Google.
+  // Sinon, repli automatique sur supabase.auth.signInWithOAuth pour ne jamais bloquer la connexion.
+  const loadGoogleIdentityScript = () =>
+    new Promise((resolve, reject) => {
+      if (window.google?.accounts?.id) {
+        resolve(window.google.accounts.id);
+        return;
+      }
+      const existing = document.querySelector('script[data-google-gsi="true"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(window.google?.accounts?.id));
+        existing.addEventListener('error', () => reject(new Error('Impossible de charger Google Identity Services')));
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.dataset.googleGsi = 'true';
+      script.onload = () => resolve(window.google?.accounts?.id);
+      script.onerror = () => reject(new Error('Impossible de charger Google Identity Services'));
+      document.head.appendChild(script);
+    });
+
+  const generateNoncePair = async () => {
+    const rawNonce = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const encoded = new TextEncoder().encode(rawNonce);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
+    const hashedNonce = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return { rawNonce, hashedNonce };
+  };
+
+  const fallbackGoogleOAuth = async () => {
+    const { error: err } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'consent',
+        }
+      }
+    });
+    if (err) {
+      console.error('Google OAuth erreur :', err.message);
+      setError(
+        'La connexion avec Google a échoué : ' + err.message +
+        '\nVérifiez que Google OAuth est activé dans votre Supabase.'
+      );
+    }
+  };
+
   const handleGoogle = async () => {
     setError('');
     setLoading(true);
     try {
-      const { error: err } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          }
-        }
-      });
+      const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
-      if (err) {
-        console.error('Google OAuth erreur :', err.message);
-        setError(
-          'La connexion avec Google a échoué : ' + err.message +
-          '\nVérifiez que Google OAuth est activé dans votre Supabase.'
-        );
+      if (googleClientId) {
+        try {
+          const gsi = await loadGoogleIdentityScript();
+          if (gsi && window.crypto?.subtle) {
+            const { rawNonce, hashedNonce } = await generateNoncePair();
+            let handled = false;
+
+            await new Promise((resolve) => {
+              gsi.initialize({
+                client_id: googleClientId,
+                nonce: hashedNonce,
+                callback: async (response) => {
+                  handled = true;
+                  if (!response?.credential) {
+                    setError('Connexion Google annulée.');
+                    resolve();
+                    return;
+                  }
+                  const { data, error: idErr } = await supabase.auth.signInWithIdToken({
+                    provider: 'google',
+                    token: response.credential,
+                    nonce: rawNonce
+                  });
+                  if (idErr) {
+                    console.error('Google signInWithIdToken erreur :', idErr.message);
+                    setError('La connexion Google a échoué : ' + idErr.message);
+                  } else if (data?.session && onAuthSuccess) {
+                    onAuthSuccess(data.session);
+                  }
+                  resolve();
+                }
+              });
+
+              gsi.prompt((notification) => {
+                if (
+                  !handled &&
+                  (notification.isNotDisplayed() || notification.isSkippedMoment())
+                ) {
+                  // Si le navigateur bloque le prompt One Tap, basculer proprement sur OAuth classique
+                  fallbackGoogleOAuth().finally(resolve);
+                }
+              });
+            });
+            return;
+          }
+        } catch (gsiErr) {
+          console.warn('Repli OAuth classique (GSI indisponible) :', gsiErr);
+        }
       }
-      // Si pas d'erreur : Supabase redirige automatiquement vers Google
-      // La page se recharge après le retour OAuth, pas besoin de gérer la session ici
+
+      await fallbackGoogleOAuth();
     } catch (e) {
       console.error('Google OAuth exception :', e);
       setError('Impossible de lancer la connexion Google. Vérifiez votre connexion internet.');
