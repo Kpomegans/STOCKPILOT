@@ -2,7 +2,7 @@
 // Permet l'installation mobile directe (Android / iOS) sans Play Store ni App Store
 // tout en garantissant la fraîcheur et la sécurité des données Supabase.
 
-const CACHE_NAME = 'stockpilot-pwa-v4';
+const CACHE_NAME = 'stockpilot-pwa-v5';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

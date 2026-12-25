@@ -43,7 +43,8 @@ import {
   LogOut,
   RotateCcw,
   Smartphone,
-  Menu
+  Menu,
+  Sparkles
 } from 'lucide-react';
 import './App.css';
 import { supabase } from './lib/supabase';
