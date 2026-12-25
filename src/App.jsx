@@ -43,8 +43,7 @@ import {
   LogOut,
   RotateCcw,
   Smartphone,
-  Menu,
-  Sparkles
+  Menu
 } from 'lucide-react';
 import './App.css';
 import { supabase } from './lib/supabase';
@@ -53,7 +52,6 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
 import SubscriptionView from './components/SubscriptionView';
 import AdminConsole from './components/AdminConsole';
-import { AiAssistantView } from './components/AiAssistantView';
 import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
 import { canUse, checkLimit } from './lib/subscriptionGate.js';
 import './pages/AuthPage.css';
@@ -247,7 +245,22 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('sp_theme') || 'light');
   const [hideAmounts, setHideAmounts] = useState(false);
   const [currentTab, setCurrentTab] = useState('accueil');
-  const [role, setRole] = useState(() => localStorage.getItem('sp_active_role') || 'caissier');
+  const [multiRolesEnabled, setMultiRolesEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('sp_multi_roles_enabled') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [role, setRole] = useState(() => {
+    try {
+      const multiEnabled = localStorage.getItem('sp_multi_roles_enabled') === 'true';
+      if (!multiEnabled) return 'proprietaire';
+      return localStorage.getItem('sp_active_role') || 'proprietaire';
+    } catch {
+      return 'proprietaire';
+    }
+  });
   const [toast, setToast] = useState('');
 
   // --- SÉCURITÉ & DÉLÉGATION DES PERMISSIONS ---
@@ -1473,7 +1486,19 @@ export default function App() {
             </div>
             <span style={{ opacity: 0.8 }}>▾</span>
           </button>
-          <button className="shop" id="modeB" onClick={() => setShowRoleModal(true)} title="Changer de profil ou code PIN">
+          <button
+            className="shop"
+            id="modeB"
+            onClick={() => {
+              if (multiRolesEnabled) {
+                setShowRoleModal(true);
+              } else {
+                setCurrentTab('plus');
+                showToast('Mode Admin seul actif. Activez les autres profils dans Paramètres.');
+              }
+            }}
+            title={multiRolesEnabled ? 'Changer de profil ou code PIN' : 'Mode Administrateur actif'}
+          >
             <Shield size={16} />
             <span>{role === 'proprietaire' ? 'Admin' : role === 'gestionnaire' ? 'Gest.' : 'Caissier'}</span>
           </button>
@@ -2494,44 +2519,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* ACCÈS DIRECT IA COPILOTE (BETA/PREMIUM) */}
-          <div className="card" style={{ marginBottom: 14, border: '1.5px solid rgba(23, 23, 245, 0.2)', background: 'rgba(23, 23, 245, 0.03)' }}>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                <span className="av" style={{ background: 'var(--blue)', color: '#fff', flexShrink: 0, marginTop: 2 }}>
-                  <Sparkles size={18} />
-                </span>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <h2 style={{ margin: 0, fontSize: 16, lineHeight: 1.2 }}>StockPilot IA Copilote</h2>
-                    <span style={{ background: '#FFD400', color: '#17213D', fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 10 }}>NOUVEAU</span>
-                  </div>
-                  <span style={{ fontSize: 12, color: 'var(--mute)', lineHeight: 1.4 }}>
-                    Analyses prédictives, tendances de vente et assistant intelligent.
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="cta"
-                style={{ width: 'auto', margin: 0, padding: '10px 16px', fontSize: 13, background: 'var(--blue)' }}
-                onClick={() => {
-                  if (!canUse(subscriptionInfo, 'ai_copilot')) {
-                    setUpgradePrompt({
-                      title: 'Module IA & Prédictions Avancées',
-                      message: "L'intelligence artificielle prédictive et le copilote intelligent sont inclus dans les plans Pro et Business.",
-                      targetPlan: 'pro'
-                    });
-                    return;
-                  }
-                  setCurrentTab('ai');
-                }}
-              >
-                Ouvrir l'Assistant IA
-              </button>
-            </div>
-          </div>
-
           {prioritySupportAllowed && (
             <div className="card" style={{ marginBottom: 14, border: '1px solid rgba(5, 150, 105, 0.35)' }}>
               <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -2591,37 +2578,76 @@ export default function App() {
 
           {/* SÉLECTEUR DE PROFIL */}
           <div className="card" style={{ marginTop: 14 }}>
-            <h2>Changer de Profil Utilisateur</h2>
-            <p style={{ fontSize: 13, color: 'var(--mute)', margin: '8px 0 14px' }}>
-              Profil actif : <b>{ROLES[role].label}</b> ({ROLES[role].badge})
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-              {Object.keys(ROLES).map((k) => (
-                <button
-                  key={k}
-                  className="qb"
-                  style={{
-                    padding: 12,
-                    background: role === k ? 'var(--blue)' : 'var(--bg)',
-                    color: role === k ? '#fff' : 'var(--ink)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 4
+            <div className="row" style={{ gap: 12, alignItems: 'center', marginBottom: 10 }}>
+              <div className="grow">
+                <h2 style={{ margin: 0 }}>Modes &amp; Profils Utilisateurs</h2>
+                <p style={{ fontSize: 13, color: 'var(--mute)', margin: '6px 0 0' }}>
+                  {multiRolesEnabled
+                    ? <>Profil actif : <b>{ROLES[role].label}</b> ({ROLES[role].badge})</>
+                    : 'Mode Administrateur seul actif par défaut.'}
+                </p>
+              </div>
+              <label
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', flexShrink: 0 }}
+                title="Activer les profils Caissier, Gestionnaire et Administrateur"
+              >
+                <input
+                  type="checkbox"
+                  checked={multiRolesEnabled}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setMultiRolesEnabled(enabled);
+                    try {
+                      localStorage.setItem('sp_multi_roles_enabled', String(enabled));
+                    } catch {}
+                    if (!enabled) {
+                      setRole('proprietaire');
+                      try {
+                        localStorage.setItem('sp_active_role', 'proprietaire');
+                      } catch {}
+                      showToast('Mode Administrateur seul activé.');
+                    } else {
+                      showToast('Autres modes (Caissier, Gestionnaire, Admin) activés.');
+                    }
                   }}
-                  onClick={() => handleSelectRole(k)}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {k === 'proprietaire' && role !== 'proprietaire' && <Lock size={12} />}
-                    {k === 'proprietaire' && role === 'proprietaire' && <ShieldCheck size={12} />}
-                    <b>{ROLES[k].label}</b>
-                  </div>
-                  <span style={{ fontSize: 10, opacity: 0.8 }}>
-                    {k === 'caissier' ? 'Vente seule' : k === 'gestionnaire' ? 'Stock & Caisse' : 'Accès Total'}
-                  </span>
-                </button>
-              ))}
+                  style={{ width: 20, height: 20, accentColor: 'var(--blue)' }}
+                />
+              </label>
             </div>
+
+            {multiRolesEnabled ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginTop: 12 }}>
+                {Object.keys(ROLES).map((k) => (
+                  <button
+                    key={k}
+                    className="qb"
+                    style={{
+                      padding: 12,
+                      background: role === k ? 'var(--blue)' : 'var(--bg)',
+                      color: role === k ? '#fff' : 'var(--ink)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 4
+                    }}
+                    onClick={() => handleSelectRole(k)}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {k === 'proprietaire' && role !== 'proprietaire' && <Lock size={12} />}
+                      {k === 'proprietaire' && role === 'proprietaire' && <ShieldCheck size={12} />}
+                      <b>{ROLES[k].label}</b>
+                    </div>
+                    <span style={{ fontSize: 10, opacity: 0.8 }}>
+                      {k === 'caissier' ? 'Vente seule' : k === 'gestionnaire' ? 'Stock & Caisse' : 'Accès Total'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p style={{ fontSize: 12, color: 'var(--mute)', margin: '4px 0 0', lineHeight: 1.45 }}>
+                Cochez l&apos;option ci-dessus si vous souhaitez activer les autres modes (<b>Caissier</b>, <b>Gestionnaire</b> et <b>Administrateur</b>).
+              </p>
+            )}
           </div>
 
           {/* CENTRE DE DÉLÉGATION DES DROITS : RÉSERVÉ À L'ADMINISTRATEUR */}
@@ -2884,19 +2910,6 @@ export default function App() {
               <span>Réinitialiser toutes les données à 0</span>
             </button>
           </div>
-        </main>
-      )}
-
-      {/* =========================================================
-          VUE IA : ASSISTANT ET PRÉVISIONS
-          ========================================================= */}
-      {currentTab === 'ai' && (
-        <main style={{ padding: '0 16px 120px' }}>
-          <AiAssistantView
-            products={products}
-            sales={newSales}
-            notify={showToast}
-          />
         </main>
       )}
 
@@ -3197,27 +3210,6 @@ export default function App() {
             <path d="M18 17V9M13 17V5M8 17v-3"/>
           </svg>
           <span>Rapports</span>
-        </button>
-
-        <button
-          className="nav-btn-ai"
-          aria-current={currentTab === 'ai' ? 'page' : undefined}
-          onClick={() => {
-            if (!canUse(subscriptionInfo, 'ai_copilot')) {
-              setUpgradePrompt({
-                title: 'Module IA & Prédictions Avancées',
-                message: "L'intelligence artificielle prédictive et le copilote intelligent sont inclus dans les plans Pro et Business. Passez à la vitesse supérieure pour automatiser vos réapprovisionnements.",
-                targetPlan: 'pro'
-              });
-              return;
-            }
-            setCurrentTab('ai');
-          }}
-          title="StockPilot IA & Prédictions"
-          style={{ position: 'relative' }}
-        >
-          <Sparkles size={20} color="#FFD400" />
-          <span>IA Copilote</span>
         </button>
 
         <button
