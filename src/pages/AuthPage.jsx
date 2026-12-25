@@ -457,7 +457,9 @@ export default function AuthPage({ onAuthSuccess, initialMode = 'login', onPassw
     setError('');
     setLoading(true);
     try {
-      const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+      const googleClientId =
+        import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+        '895310864944-76916mf71v7ham4h4rlt56a6gkp2sfo8.apps.googleusercontent.com';
 
       if (googleClientId) {
         try {
