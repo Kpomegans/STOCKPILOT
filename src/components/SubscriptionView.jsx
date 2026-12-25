@@ -383,30 +383,38 @@ export default function SubscriptionView({
     essai: {
       title: `Essai gratuit · ${subscription?.daysRemaining ?? TRIAL_DAYS} jour(s) restant(s)`,
       desc: `Accès complet aux fonctionnalités Business ouvert jusqu'au ${formatDateFr(subscription?.endsAt)}, sans carte ni paiement.`,
-      bg: 'rgba(16, 185, 129, 0.09)',
-      border: 'rgba(16, 185, 129, 0.38)',
-      color: '#059669'
+      bg: '#ecfdf5',
+      border: '#10b981',
+      color: '#047857',
+      text: '#064e3b',
+      subText: '#065f46'
     },
     actif: {
       title: `Plan ${subscription?.planName || ''} · Actif`,
       desc: `Échéance le ${formatDateFr(subscription?.endsAt)} (${subscription?.daysRemaining ?? 0} jour(s) restant(s)).`,
-      bg: 'rgba(5, 74, 41, 0.08)',
-      border: 'rgba(5, 150, 105, 0.38)',
-      color: '#054a29'
+      bg: '#ecfdf5',
+      border: '#059669',
+      color: '#054a29',
+      text: '#064e3b',
+      subText: '#065f46'
     },
     grace: {
       title: `Période de grâce · ${subscription?.daysRemaining ?? 0} jour(s) restant(s)`,
       desc: `Votre abonnement a expiré le ${formatDateFr(subscription?.endsAt)}. Renouvelez avant le ${formatDateFr(subscription?.graceUntil)} pour éviter le passage en lecture seule.`,
-      bg: 'rgba(245, 158, 11, 0.12)',
-      border: 'rgba(245, 158, 11, 0.5)',
-      color: '#b45309'
+      bg: '#fffbeb',
+      border: '#f59e0b',
+      color: '#b45309',
+      text: '#78350f',
+      subText: '#92400e'
     },
     lecture_seule: {
       title: 'Mode lecture seule actif · Abonnement expiré',
       desc: 'Vos données sont intactes : vous pouvez consulter et exporter, mais les nouvelles ventes et modifications sont bloquées jusqu’au renouvellement.',
-      bg: 'rgba(239, 68, 68, 0.09)',
-      border: 'rgba(239, 68, 68, 0.45)',
-      color: '#dc2626'
+      bg: '#fef2f2',
+      border: '#ef4444',
+      color: '#dc2626',
+      text: '#7f1d1d',
+      subText: '#991b1b'
     }
   }[subscription?.state || 'essai'];
 
@@ -420,48 +428,32 @@ export default function SubscriptionView({
         : null;
 
   return (
-    <main className="fullwidth-layout">
+    <main className="fullwidth-layout" style={{ marginTop: 14, paddingBottom: 110 }}>
       {/* 1. DÉLAI RESTANT (ESSAI GRATUIT / ABONNEMENT ACTIF) */}
       <div
         className="card"
         style={{
           background: stateBannerConfig.bg,
-          border: `1.5px solid ${stateBannerConfig.border}`
+          border: `1.5px solid ${stateBannerConfig.border}`,
+          padding: 16,
+          marginBottom: 14
         }}
       >
-        <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 200 }}>
-            <span
-              className="av"
-              style={{ background: stateBannerConfig.color, color: '#fff', width: 40, height: 40, flexShrink: 0 }}
-            >
-              {subscription?.state === 'lecture_seule' ? <Lock size={19} /> : <Crown size={19} />}
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <h2 style={{ margin: 0, color: 'var(--ink)', fontSize: 16, fontWeight: 700, lineHeight: 1.3 }}>
-                {stateBannerConfig.title}
-              </h2>
-              <p style={{ margin: 0, fontSize: 13, color: 'var(--mute)', lineHeight: 1.45 }}>
-                {stateBannerConfig.desc}
-              </p>
-            </div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <span
+            className="av"
+            style={{ background: stateBannerConfig.color, color: '#fff', width: 42, height: 42, flexShrink: 0, marginTop: 2 }}
+          >
+            {subscription?.state === 'lecture_seule' ? <Lock size={20} /> : <Crown size={20} />}
+          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <h2 style={{ margin: 0, color: stateBannerConfig.text, fontSize: 16, fontWeight: 800, lineHeight: 1.3 }}>
+              {stateBannerConfig.title}
+            </h2>
+            <p style={{ margin: 0, fontSize: 13, color: stateBannerConfig.subText, lineHeight: 1.45 }}>
+              {stateBannerConfig.desc}
+            </p>
           </div>
-
-          {step !== 'plans' && (
-            <button
-              type="button"
-              className="qb"
-              onClick={() => {
-                stopPolling();
-                setPlanChoiceError('');
-                setStep('plans');
-              }}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap' }}
-            >
-              <ArrowLeft size={15} />
-              <span>Voir tous les plans</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -470,36 +462,34 @@ export default function SubscriptionView({
         <div
           className="card"
           style={{
-            marginTop: 12,
-            background:
-              displayStatusPayment.status === 'reussi'
-                ? 'rgba(16, 185, 129, 0.1)'
-                : 'rgba(245, 158, 11, 0.12)',
+            marginBottom: 14,
+            padding: 14,
+            background: displayStatusPayment.status === 'reussi' ? '#ecfdf5' : '#fffbeb',
             border:
               displayStatusPayment.status === 'reussi'
-                ? '1.5px solid rgba(16, 185, 129, 0.4)'
-                : '1.5px solid rgba(245, 158, 11, 0.45)'
+                ? '1.5px solid #10b981'
+                : '1.5px solid #f59e0b'
           }}
         >
-          <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 200 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: 1, minWidth: 200, textAlign: 'left' }}>
               <span
                 className="av"
                 style={{
-                  background: displayStatusPayment.status === 'reussi' ? '#059669' : '#d97706',
+                  background: displayStatusPayment.status === 'reussi' ? '#047857' : '#b45309',
                   color: '#fff',
-                  width: 36,
-                  height: 36,
+                  width: 38,
+                  height: 38,
                   flexShrink: 0
                 }}
               >
                 {displayStatusPayment.status === 'reussi' ? <CheckCircle2 size={18} /> : <Clock size={18} />}
               </span>
               <div>
-                <b style={{ fontSize: 14, color: displayStatusPayment.status === 'reussi' ? '#059669' : '#b45309' }}>
+                <b style={{ display: 'block', fontSize: 14, color: displayStatusPayment.status === 'reussi' ? '#064e3b' : '#78350f' }}>
                   {displayStatusPayment.status === 'reussi' ? 'Paiement effectué' : 'Paiement en attente'}
                 </b>
-                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--mute)' }}>
+                <p style={{ margin: '2px 0 0', fontSize: 12.5, color: displayStatusPayment.status === 'reussi' ? '#065f46' : '#92400e', lineHeight: 1.4 }}>
                   {displayStatusPayment.status === 'reussi'
                     ? `${getPlanConfig(displayStatusPayment.plan).name} · ${fmt(displayStatusPayment.expected_amount || displayStatusPayment.amount)} FCFA confirmé.`
                     : `${getPlanConfig(displayStatusPayment.plan).name} · ${fmt(displayStatusPayment.expected_amount || displayStatusPayment.amount)} FCFA en cours de confirmation.`}
@@ -526,9 +516,9 @@ export default function SubscriptionView({
         </div>
       )}
 
-      {/* 2. PAGE « CHOISIR MON PLAN » */}
+      {/* 2. PLANS D'ABONNEMENT DISPONIBLES */}
       {step === 'plans' && (
-        <div className="card" style={{ marginTop: 14 }}>
+        <div className="card" style={{ marginTop: 0 }}>
           <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div>
               <h2 style={{ margin: 0 }}>Choisir mon plan</h2>
