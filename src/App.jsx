@@ -3987,6 +3987,27 @@ export default function App() {
             >
               Se déconnecter
             </button>
+
+            <button
+              className="cta"
+              style={{
+                background: 'linear-gradient(135deg, #054a29, #097341)',
+                color: '#fff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+              onClick={() => {
+                setShowSideMenu(false);
+                setInitialSubPlan(null);
+                setInitialSubStep('plans');
+                setCurrentTab('parametres');
+              }}
+            >
+              <Crown size={18} color="#FFD400" />
+              <span>Plans d&apos;abonnement</span>
+            </button>
           </div>
         </>
       )}

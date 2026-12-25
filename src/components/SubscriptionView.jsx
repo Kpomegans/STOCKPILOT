@@ -219,7 +219,9 @@ export default function SubscriptionView({
         };
 
     setActivePayment(targetObj);
-    setStep('result');
+    if (pendingReturnRef) {
+      setStep('result');
+    }
     setVerifyResult({
       status: 'en_attente',
       message: 'Vérification de votre paiement…',
@@ -458,7 +460,7 @@ export default function SubscriptionView({
       </div>
 
       {/* MESSAGE DE STATUT DU PAIEMENT (EFFECTUÉ OU EN ATTENTE) */}
-      {step === 'plans' && displayStatusPayment && (
+      {step !== 'result' && displayStatusPayment && (
         <div
           className="card"
           style={{
@@ -516,8 +518,8 @@ export default function SubscriptionView({
         </div>
       )}
 
-      {/* 2. PLANS D'ABONNEMENT DISPONIBLES */}
-      {step === 'plans' && (
+      {/* 2. PLANS D'ABONNEMENT DISPONIBLES (toujours visibles en défilant vers le bas) */}
+      {step !== 'summary' && (
         <div className="card" style={{ marginTop: 0 }}>
           <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div>

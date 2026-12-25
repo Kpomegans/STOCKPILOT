@@ -2,7 +2,7 @@
 // Permet l'installation mobile directe (Android / iOS) sans Play Store ni App Store
 // tout en évitant tout écran blanc dû à un cache obsolète ou empoisonné.
 
-const CACHE_NAME = 'stockpilot-pwa-v11';
+const CACHE_NAME = 'stockpilot-pwa-v12';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.png',
