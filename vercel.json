@@ -1,7 +1,9 @@
 {
   "rewrites": [
+    { "source": "/privacy", "destination": "/privacy.html" },
+    { "source": "/terms", "destination": "/terms.html" },
     {
-      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.json$|.*\\.(?:js|css|png|jpg|jpeg|svg|webp|ico|json|woff|woff2|map)$).*)",
+      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.json$|.*\\.(?:js|css|html|png|jpg|jpeg|svg|webp|ico|json|woff|woff2|map)$).*)",
       "destination": "/index.html"
     }
   ],
