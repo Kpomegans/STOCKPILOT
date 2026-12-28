@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+import AdminConsoleApp from './components/admin/AdminConsoleApp.jsx';
 import { initPostHog } from './lib/posthog.js';
 import './index.css';
 
@@ -119,8 +120,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadingForSw) return;
     try {
-      if (sessionStorage.getItem('sp-sw-reloaded') === 'v15') return;
-      sessionStorage.setItem('sp-sw-reloaded', 'v15');
+      if (sessionStorage.getItem('sp-sw-reloaded') === 'v16') return;
+      sessionStorage.setItem('sp-sw-reloaded', 'v16');
     } catch {
       // Ignore en navigation privée
     }
@@ -140,10 +141,14 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+const isAdminRoute =
+  typeof window !== 'undefined' &&
+  (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/'));
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      <App />
+      {isAdminRoute ? <AdminConsoleApp /> : <App />}
     </AppErrorBoundary>
   </React.StrictMode>
 );
