@@ -196,6 +196,7 @@ const accounts = [];
 const payments = [];
 const events = [];
 const completedTaskIds = new Set();
+let dataSource = 'demo'; // 'demo' | 'live'
 let eventSeq = 1;
 let paySeq = 10420;
 let accountSeq = 1001;
@@ -637,6 +638,67 @@ events.sort((a, b) => b.at - a.at);
 payments.sort((a, b) => b.at - a.at);
 
 // --- API PUBLIQUE DU MODULE ---
+
+export function isLiveMode() {
+  return dataSource === 'live';
+}
+
+export async function loadRealAdminData(accessToken) {
+  if (!accessToken) {
+    return { ok: false, status: 401, error: 'Authentification super administrateur requise.' };
+  }
+
+  try {
+    const res = await fetch('/api/admin/overview', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error || 'Impossible de charger les données réelles.'
+      };
+    }
+
+    accounts.splice(0, accounts.length, ...(data.accounts || []));
+    payments.splice(0, payments.length, ...(data.payments || []));
+    events.splice(0, events.length, ...(data.events || []));
+    events.sort((a, b) => b.at - a.at);
+    payments.sort((a, b) => b.at - a.at);
+    dataSource = 'live';
+    return { ok: true, count: accounts.length };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err?.message || 'Erreur réseau lors du chargement des données.'
+    };
+  }
+}
+
+export async function extendTrialRemote(accessToken, accountId, jours = 7) {
+  const res = await fetch('/api/admin/extend-trial', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`
+    },
+    body: JSON.stringify({ accountId, days: jours })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    return { ok: false, error: data?.error || 'Impossible de prolonger l’essai.' };
+  }
+  const acc = accounts.find((a) => a.id === accountId);
+  if (acc && data.trialEndsAt) {
+    acc.dueAt = new Date(data.trialEndsAt).getTime();
+    acc.status = 'trial';
+  }
+  return { ok: true, trialEndsAt: data.trialEndsAt, account: acc };
+}
 
 export function getKpis(periode = 30) {
   const currentNow = Date.now();

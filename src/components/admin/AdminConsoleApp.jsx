@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { supabase } from '../../lib/supabase.js';
 import {
   PLANS,
   DURATIONS,
@@ -8,6 +9,9 @@ import {
   formatShortDate,
   formatDateTime,
   formatRelativeTime,
+  isLiveMode,
+  loadRealAdminData,
+  extendTrialRemote,
   getKpis,
   getSignups,
   getFunnel,
@@ -280,6 +284,40 @@ export default function AdminConsoleApp() {
   const lastOpenerRef = useRef(null);
   const drawerCloseRef = useRef(null);
 
+  // Source de données : 'live' (Supabase réel via /api/admin/overview) ou 'demo'
+  const [liveStatus, setLiveStatus] = useState({
+    loading: true,
+    isLive: false,
+    error: ''
+  });
+  const [accessToken, setAccessToken] = useState('');
+
+  const syncLiveData = useCallback(async () => {
+    setLiveStatus((s) => ({ ...s, loading: true, error: '' }));
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token || '';
+      setAccessToken(token);
+      if (!token) {
+        setLiveStatus({ loading: false, isLive: false, error: 'Connectez-vous avec votre compte super administrateur pour afficher les vraies données.' });
+        return;
+      }
+      const res = await loadRealAdminData(token);
+      if (res.ok) {
+        setLiveStatus({ loading: false, isLive: true, error: '' });
+        setRevision((r) => r + 1);
+      } else {
+        setLiveStatus({ loading: false, isLive: false, error: res.error });
+      }
+    } catch {
+      setLiveStatus({ loading: false, isLive: false, error: 'Impossible de vérifier la session administrateur.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    syncLiveData();
+  }, [syncLiveData]);
+
   // Toast
   const [toast, setToast] = useState('');
   const toastTimerRef = useRef(null);
@@ -344,15 +382,16 @@ export default function AdminConsoleApp() {
     }, 2500);
   }, [bump, showToast]);
 
-  // Mode démonstration automatique toutes les 45 s (onglet visible & fiche fermée)
+  // Mode démonstration automatique toutes les 45 s (uniquement si données d'exemple)
   useEffect(() => {
+    if (liveStatus.isLive || isLiveMode()) return undefined;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible' && !selectedAccountId) {
         handleSimulate();
       }
     }, 45000);
     return () => clearInterval(timer);
-  }, [selectedAccountId, handleSimulate]);
+  }, [selectedAccountId, handleSimulate, liveStatus.isLive]);
 
   // Données calculées depuis le module unique adminData
   const kpis = useMemo(() => getKpis(period), [period, revision]);
@@ -399,7 +438,17 @@ export default function AdminConsoleApp() {
     showToast(nowDone ? 'Tâche marquée comme faite.' : 'Tâche rouverte.');
   };
 
-  const handleExtendTrial = (accountId) => {
+  const handleExtendTrial = async (accountId) => {
+    if (liveStatus.isLive && accessToken) {
+      const res = await extendTrialRemote(accessToken, accountId, 7);
+      if (res.ok) {
+        bump();
+        showToast(`Essai prolongé de 7 jours (enregistré en base).`);
+      } else {
+        showToast(res.error || "Impossible de prolonger l'essai.");
+      }
+      return;
+    }
     const updated = extendTrial(accountId, 7);
     if (updated) {
       bump();
@@ -525,13 +574,56 @@ export default function AdminConsoleApp() {
             <p className="adm-subtitle">{headerInfo.subtitle}</p>
           </div>
           <div className="adm-header-badges">
-            <span className="adm-chip-sample">Données d&apos;exemple</span>
-            <span className="adm-chip-live">
-              <span className="adm-pulse" aria-hidden="true" />
-              <span>En direct (simulation)</span>
-            </span>
+            {liveStatus.isLive ? (
+              <>
+                <button type="button" className="adm-btn" onClick={syncLiveData}>
+                  <AdminIcon name="refresh" size={14} />
+                  <span>Actualiser</span>
+                </button>
+                <span className="adm-chip-live">
+                  <span className="adm-pulse" aria-hidden="true" />
+                  <span>Données réelles · En direct</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="adm-chip-sample">Données d&apos;exemple</span>
+                <span className="adm-chip-live">
+                  <span className="adm-pulse" aria-hidden="true" />
+                  <span>En direct (simulation)</span>
+                </span>
+              </>
+            )}
           </div>
         </div>
+
+        {!liveStatus.loading && !liveStatus.isLive && liveStatus.error && (
+          <div
+            className="adm-card"
+            style={{
+              marginBottom: 16,
+              background: '#fff7e0',
+              borderColor: '#f2dc84',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10
+            }}
+          >
+            <div style={{ fontSize: 13.5, color: '#6b4500', fontWeight: 600 }}>
+              {liveStatus.error}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <a href="/" className="adm-btn">
+                Se connecter
+              </a>
+              <button type="button" className="adm-btn adm-btn-primary" onClick={syncLiveData}>
+                Réessayer
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ========== ÉCRAN 1 : APERÇU ========== */}
         {route === 'apercu' && (
