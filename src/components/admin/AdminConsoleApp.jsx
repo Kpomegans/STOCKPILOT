@@ -118,7 +118,12 @@ function SignupsChart({ data }) {
   return (
     <section className="adm-card">
       <div className="adm-card-head">
-        <h2 className="adm-card-title">Nouvelles inscriptions</h2>
+        <div>
+          <h2 className="adm-card-title">Nouvelles inscriptions</h2>
+          <p className="adm-card-sub">
+            {data.buckets.reduce((s, b) => s + b.count, 0)} inscriptions sur {data.periode} jours
+          </p>
+        </div>
         <button
           type="button"
           className="adm-btn"
@@ -625,7 +630,10 @@ export default function AdminConsoleApp() {
 
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">Activation des nouveaux comptes</h2>
+                  <div>
+                    <h2 className="adm-card-title">Activation des nouveaux comptes</h2>
+                    <p className="adm-card-sub">Combien vont jusqu&apos;au paiement</p>
+                  </div>
                 </div>
                 <div className="adm-hbars">
                   {funnel.map((step) => (
@@ -651,7 +659,10 @@ export default function AdminConsoleApp() {
             <div className="adm-row-2">
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">Revenu mensuel récurrent</h2>
+                  <div>
+                    <h2 className="adm-card-title">Revenu mensuel récurrent</h2>
+                    <p className="adm-card-sub">Par plan, abonnés actifs et en période de grâce</p>
+                  </div>
                 </div>
                 <div className="adm-kpi-value" style={{ fontSize: 26, marginBottom: 16 }}>
                   {formatFcfa(mrrData.total)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--adm-muted)' }}>/ mois</span>
@@ -678,10 +689,13 @@ export default function AdminConsoleApp() {
 
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">À traiter maintenant</h2>
+                  <div>
+                    <h2 className="adm-card-title">À traiter maintenant</h2>
+                    <p className="adm-card-sub">Les actions les plus urgentes</p>
+                  </div>
                   <button
                     type="button"
-                    className="adm-btn-link"
+                    className="adm-btn"
                     onClick={() => navigate('a-traiter')}
                   >
                     Tout voir
@@ -690,27 +704,29 @@ export default function AdminConsoleApp() {
                 {tasksData.items.filter((t) => !t.done).slice(0, 4).length === 0 ? (
                   <div className="adm-empty">Tout est à jour, bravo.</div>
                 ) : (
-                  tasksData.items
-                    .filter((t) => !t.done)
-                    .slice(0, 4)
-                    .map((task) => (
-                      <div key={task.id} className="adm-task-row">
-                        <div className={`adm-icon-sq ${task.tone}`}>
-                          <AdminIcon name={task.icon} size={17} />
+                  <div className="adm-task-list">
+                    {tasksData.items
+                      .filter((t) => !t.done)
+                      .slice(0, 4)
+                      .map((task) => (
+                        <div key={task.id} className="adm-task-row">
+                          <div className={`adm-icon-sq ${task.tone}`}>
+                            <AdminIcon name={task.icon} size={17} />
+                          </div>
+                          <div className="adm-task-body">
+                            <div className="adm-task-title">{task.title}</div>
+                            <div className="adm-task-detail">{task.detail}</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            onClick={(e) => openAccountDrawer(task.accountId, e.currentTarget)}
+                          >
+                            Ouvrir
+                          </button>
                         </div>
-                        <div className="adm-task-body">
-                          <div className="adm-task-title">{task.title}</div>
-                          <div className="adm-task-detail">{task.detail}</div>
-                        </div>
-                        <button
-                          type="button"
-                          className="adm-btn"
-                          onClick={(e) => openAccountDrawer(task.accountId, e.currentTarget)}
-                        >
-                          {task.actionLabel}
-                        </button>
-                      </div>
-                    ))
+                      ))}
+                  </div>
                 )}
               </section>
             </div>
@@ -887,12 +903,16 @@ export default function AdminConsoleApp() {
 
             <section className="adm-card">
               <div className="adm-card-head">
-                <h2 className="adm-card-title">File d&apos;actions</h2>
+                <div>
+                  <h2 className="adm-card-title">File d&apos;actions</h2>
+                  <p className="adm-card-sub">Cochez une tâche quand elle est faite</p>
+                </div>
               </div>
               {tasksData.items.length === 0 ? (
                 <div className="adm-empty">Tout est à jour, bravo.</div>
               ) : (
-                tasksData.items.map((task) => (
+                <div className="adm-task-list">
+                  {tasksData.items.map((task) => (
                   <div key={task.id} className={`adm-task-row ${task.done ? 'is-done' : ''}`}>
                     <div className={`adm-icon-sq ${task.tone}`}>
                       <AdminIcon name={task.icon} size={17} />
@@ -918,7 +938,8 @@ export default function AdminConsoleApp() {
                       </button>
                     </div>
                   </div>
-                ))
+                ))}
+                </div>
               )}
             </section>
           </>
@@ -1013,7 +1034,7 @@ export default function AdminConsoleApp() {
                         </td>
                         <td data-label="Plan">
                           <div>
-                            <strong>{acc.plan === 'trial' ? 'Essai' : PLANS[acc.plan]?.name}</strong>
+                            <strong>{acc.plan === 'trial' ? 'Essai (Business)' : PLANS[acc.plan]?.name}</strong>
                             {acc.duration && (
                               <div className="adm-sub-cell">{DURATIONS[acc.duration]?.label}</div>
                             )}

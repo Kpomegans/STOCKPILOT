@@ -120,8 +120,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadingForSw) return;
     try {
-      if (sessionStorage.getItem('sp-sw-reloaded') === 'v16') return;
-      sessionStorage.setItem('sp-sw-reloaded', 'v16');
+      if (sessionStorage.getItem('sp-sw-reloaded') === 'v17') return;
+      sessionStorage.setItem('sp-sw-reloaded', 'v17');
     } catch {
       // Ignore en navigation privée
     }
