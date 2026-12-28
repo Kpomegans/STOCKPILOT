@@ -29,8 +29,7 @@
   color: var(--adm-ink);
   background: var(--adm-bg);
   min-height: 100vh;
-  display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  display: block;
 }
 
 .adm-shell *,
@@ -49,16 +48,19 @@
 
 /* --- SIDEBAR --- */
 .adm-sidebar {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  bottom: 0;
   height: 100vh;
   width: 248px;
+  overflow-y: auto;
   background: linear-gradient(180deg, var(--adm-dark) 0%, var(--adm-dark-2) 100%);
   color: #fff;
   display: flex;
   flex-direction: column;
   padding: 20px 14px;
-  z-index: 30;
+  z-index: 40;
 }
 
 .adm-brand {
@@ -191,11 +193,11 @@
 
 /* --- MAIN --- */
 .adm-main {
+  margin-left: 248px;
   padding: 28px;
   min-width: 0;
   max-width: 1360px;
-  width: 100%;
-  margin: 0 auto;
+  width: calc(100% - 248px);
 }
 
 .adm-header {
@@ -943,16 +945,24 @@
 
 @media (max-width: 900px) {
   .adm-shell {
-    grid-template-columns: 1fr;
+    display: block;
   }
 
   .adm-sidebar {
     position: sticky;
     top: 0;
+    left: auto;
+    bottom: auto;
     height: auto;
     width: 100%;
     padding: 12px 14px 10px;
     gap: 10px;
+  }
+
+  .adm-main {
+    margin-left: 0;
+    width: 100%;
+    padding: 18px 14px 40px;
   }
 
   .adm-brand {
@@ -977,10 +987,6 @@
 
   .adm-profile {
     display: none;
-  }
-
-  .adm-main {
-    padding: 18px 14px 40px;
   }
 }
 

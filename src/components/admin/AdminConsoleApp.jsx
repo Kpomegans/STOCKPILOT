@@ -523,7 +523,7 @@ export default function AdminConsoleApp() {
           >
             <AdminIcon name="tasks" size={18} />
             <span>À traiter</span>
-            {tasksData.openCount > 0 && (
+            {liveStatus.isLive && tasksData.openCount > 0 && (
               <span className="adm-nav-badge" aria-label={`${tasksData.openCount} tâches ouvertes`}>
                 {tasksData.openCount}
               </span>
@@ -586,47 +586,61 @@ export default function AdminConsoleApp() {
                 </span>
               </>
             ) : (
-              <>
-                <span className="adm-chip-sample">Données d&apos;exemple</span>
-                <span className="adm-chip-live">
-                  <span className="adm-pulse" aria-hidden="true" />
-                  <span>En direct (simulation)</span>
-                </span>
-              </>
+              <span className="adm-chip-sample">
+                {liveStatus.loading ? 'Vérification…' : 'Accès restreint'}
+              </span>
             )}
           </div>
         </div>
 
-        {!liveStatus.loading && !liveStatus.isLive && liveStatus.error && (
+        {/* NE JAMAIS AFFICHER DE FAUSSES DONNÉES : afficher l'état de chargement ou d'autorisation */}
+        {liveStatus.loading && (
+          <div className="adm-card" style={{ padding: 32, textAlign: 'center', color: 'var(--adm-muted)' }}>
+            Chargement des vraies données StockPilot…
+          </div>
+        )}
+
+        {!liveStatus.loading && !liveStatus.isLive && (
           <div
             className="adm-card"
             style={{
-              marginBottom: 16,
-              background: '#fff7e0',
-              borderColor: '#f2dc84',
+              maxWidth: 620,
+              margin: '24px auto',
+              padding: '28px 24px',
+              textAlign: 'center',
               display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 10
+              gap: 14
             }}
           >
-            <div style={{ fontSize: 13.5, color: '#6b4500', fontWeight: 600 }}>
-              {liveStatus.error}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <span className="adm-icon-sq warn" style={{ width: 48, height: 48, borderRadius: 14 }}>
+              <AdminIcon name="lock" size={22} />
+            </span>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
+              Accès réservé au super administrateur
+            </h2>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--adm-muted)', lineHeight: 1.55 }}>
+              {liveStatus.error ||
+                'Connectez-vous avec votre compte propriétaire de la plateforme (is_super_admin = true) pour consulter les vraies statistiques.'}
+            </p>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--adm-muted)', lineHeight: 1.5 }}>
+              Aucune donnée fictive n&apos;est affichée afin de garantir l&apos;exactitude de vos indicateurs.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
               <a href="/" className="adm-btn">
-                Se connecter
+                Se connecter sur StockPilot
               </a>
               <button type="button" className="adm-btn adm-btn-primary" onClick={syncLiveData}>
-                Réessayer
+                <AdminIcon name="refresh" size={14} />
+                <span>Réessayer</span>
               </button>
             </div>
           </div>
         )}
 
         {/* ========== ÉCRAN 1 : APERÇU ========== */}
-        {route === 'apercu' && (
+        {liveStatus.isLive && route === 'apercu' && (
           <>
             <div className="adm-seg" role="group" aria-label="Période d'analyse">
               {[7, 30, 90].map((p) => (
@@ -864,7 +878,7 @@ export default function AdminConsoleApp() {
         )}
 
         {/* ========== ÉCRAN 2 : ÉVÉNEMENTS ========== */}
-        {route === 'evenements' && (
+        {liveStatus.isLive && route === 'evenements' && (
           <section className="adm-card">
             <div className="adm-toolbar">
               <div className="adm-pills" role="group" aria-label="Filtrer les événements">
@@ -964,7 +978,7 @@ export default function AdminConsoleApp() {
         )}
 
         {/* ========== ÉCRAN 3 : À TRAITER ========== */}
-        {route === 'a-traiter' && (
+        {liveStatus.isLive && route === 'a-traiter' && (
           <>
             <div className="adm-kpi-grid cols-3">
               <div className="adm-card adm-kpi-card">
@@ -1038,7 +1052,7 @@ export default function AdminConsoleApp() {
         )}
 
         {/* ========== ÉCRAN 4 : COMPTES ========== */}
-        {route === 'comptes' && (
+        {liveStatus.isLive && route === 'comptes' && (
           <section className="adm-card">
             <div className="adm-toolbar">
               <div className="adm-pills" role="group" aria-label="Filtrer les comptes">
@@ -1158,7 +1172,7 @@ export default function AdminConsoleApp() {
         )}
 
         {/* ========== ÉCRAN 5 : PAIEMENTS ========== */}
-        {route === 'paiements' && (
+        {liveStatus.isLive && route === 'paiements' && (
           <>
             <div className="adm-kpi-grid cols-3">
               <div className="adm-card adm-kpi-card">
