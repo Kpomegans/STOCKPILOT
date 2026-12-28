@@ -288,29 +288,45 @@ export default function AdminConsoleApp() {
   const [liveStatus, setLiveStatus] = useState({
     loading: true,
     isLive: false,
-    error: ''
+    error: '',
+    warnings: []
   });
   const [accessToken, setAccessToken] = useState('');
 
   const syncLiveData = useCallback(async () => {
-    setLiveStatus((s) => ({ ...s, loading: true, error: '' }));
+    setLiveStatus((s) => ({ ...s, loading: true, error: '', warnings: [] }));
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token || '';
       setAccessToken(token);
       if (!token) {
-        setLiveStatus({ loading: false, isLive: false, error: 'Connectez-vous avec votre compte super administrateur pour afficher les vraies données.' });
+        setLiveStatus({
+          loading: false,
+          isLive: false,
+          error: 'Connectez-vous avec votre compte super administrateur pour afficher les vraies données.',
+          warnings: []
+        });
         return;
       }
       const res = await loadRealAdminData(token);
       if (res.ok) {
-        setLiveStatus({ loading: false, isLive: true, error: '' });
+        setLiveStatus({
+          loading: false,
+          isLive: true,
+          error: '',
+          warnings: Array.isArray(res.warnings) ? res.warnings : []
+        });
         setRevision((r) => r + 1);
       } else {
-        setLiveStatus({ loading: false, isLive: false, error: res.error });
+        setLiveStatus({ loading: false, isLive: false, error: res.error, warnings: [] });
       }
     } catch {
-      setLiveStatus({ loading: false, isLive: false, error: 'Impossible de vérifier la session administrateur.' });
+      setLiveStatus({
+        loading: false,
+        isLive: false,
+        error: 'Impossible de vérifier la session administrateur.',
+        warnings: []
+      });
     }
   }, []);
 
@@ -457,7 +473,11 @@ export default function AdminConsoleApp() {
   };
 
   const handleSendReminder = () => {
-    showToast("Démonstration : aucun message n'a été envoyé");
+    showToast(
+      liveStatus.isLive
+        ? "Envoi automatique de rappel non configuré : contactez le client depuis son e-mail."
+        : "Démonstration : aucun message n'a été envoyé"
+    );
   };
 
   const handleCopyId = async (id) => {
@@ -636,6 +656,24 @@ export default function AdminConsoleApp() {
                 <span>Réessayer</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* ========== AVERTISSEMENTS PERMISSIONS TABLES ========== */}
+        {liveStatus.isLive && liveStatus.warnings.length > 0 && (
+          <div
+            className="adm-card"
+            style={{
+              marginBottom: 16,
+              background: '#fff7e0',
+              borderColor: '#f2dc84',
+              color: '#6b4500',
+              fontSize: 13
+            }}
+          >
+            <strong>Certaines tables ne sont pas encore accessibles au serveur :</strong>{' '}
+            {liveStatus.warnings.join(' · ')}. Exécutez la migration SQL{' '}
+            <code>20261221_admin_console_tables.sql</code> dans Supabase pour tout activer.
           </div>
         )}
 
@@ -1134,7 +1172,7 @@ export default function AdminConsoleApp() {
                               {acc.name}
                             </button>
                             <div className="adm-sub-cell">
-                              {acc.city} · {acc.id}
+                              {acc.city} · {acc.shortId || acc.id}
                             </div>
                           </div>
                         </td>
@@ -1304,8 +1342,13 @@ export default function AdminConsoleApp() {
               <div>
                 <h2 className="adm-drawer-title">{selectedAccount.name}</h2>
                 <div className="adm-sub-cell" style={{ fontSize: 13 }}>
-                  {selectedAccount.city} · {selectedAccount.id}
+                  {selectedAccount.city} · {selectedAccount.shortId || selectedAccount.id}
                 </div>
+                {selectedAccount.email && (
+                  <div className="adm-sub-cell" style={{ fontSize: 12.5 }}>
+                    {selectedAccount.email}
+                  </div>
+                )}
               </div>
               <button
                 ref={drawerCloseRef}

@@ -669,7 +669,7 @@ export async function loadRealAdminData(accessToken) {
     events.sort((a, b) => b.at - a.at);
     payments.sort((a, b) => b.at - a.at);
     dataSource = 'live';
-    return { ok: true, count: accounts.length };
+    return { ok: true, count: accounts.length, warnings: data.warnings || [] };
   } catch (err) {
     return {
       ok: false,
@@ -1000,7 +1000,14 @@ export function getAccounts(filtre = 'tous', recherche = '', tri = 'recents') {
 
   let list = accounts.filter((a) => {
     if (filtre !== 'tous' && a.status !== filtre) return false;
-    if (q && !a.name.toLowerCase().includes(q) && !a.city.toLowerCase().includes(q) && !a.id.toLowerCase().includes(q)) {
+    if (
+      q &&
+      !a.name.toLowerCase().includes(q) &&
+      !a.city.toLowerCase().includes(q) &&
+      !a.id.toLowerCase().includes(q) &&
+      !(a.shortId && a.shortId.toLowerCase().includes(q)) &&
+      !(a.email && a.email.toLowerCase().includes(q))
+    ) {
       return false;
     }
     return true;

@@ -4,9 +4,9 @@ import { getSupabaseAdmin, verifyUserFromRequest } from '../_payments/supabaseAd
  * Vérifie si un utilisateur Supabase est le super administrateur de la plateforme.
  *
  * Le super admin (propriétaire de la plateforme StockPilot) est distinct du
- * propriétaire de boutique (role 'proprietaire'). Deux sources de vérité :
- *  1. user_metadata.is_super_admin === true (plus rapide, pas de requête BD)
- *  2. Table profiles.is_super_admin === true (source de vérité principale)
+ * propriétaire de boutique (role 'proprietaire'). Deux sources de vérité SÉCURISÉES :
+ *  1. app_metadata.is_super_admin === true (modifiable uniquement côté serveur, jamais par le client)
+ *  2. Table profiles.is_super_admin === true (protégée par trigger SQL contre l'auto-promotion)
  *
  * @param {object} user - utilisateur retourné par supabase.auth.getUser
  * @returns {Promise<boolean>}
@@ -14,12 +14,12 @@ import { getSupabaseAdmin, verifyUserFromRequest } from '../_payments/supabaseAd
 export async function isSuperAdmin(user) {
   if (!user) return false;
 
-  // Source rapide : user_metadata
-  if (user.user_metadata && user.user_metadata.is_super_admin === true) {
+  // Source rapide et non falsifiable par le client : app_metadata
+  if (user.app_metadata && user.app_metadata.is_super_admin === true) {
     return true;
   }
 
-  // Source de vérité : table profiles
+  // Source de vérité principale : table profiles
   const admin = getSupabaseAdmin();
   if (!admin) return false;
 

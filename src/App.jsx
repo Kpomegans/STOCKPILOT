@@ -359,8 +359,8 @@ export default function App() {
         setSuperAdminChecked(true);
         return;
       }
-      // 1. Vérifie d'abord le user_metadata (plus rapide, pas de requête BD)
-      if (currentUser?.user_metadata?.is_super_admin === true) {
+      // 1. Vérifie d'abord app_metadata (modifiable uniquement côté serveur, jamais par le client)
+      if (currentUser?.app_metadata?.is_super_admin === true) {
         setIsSuperAdminUser(true);
         setSuperAdminChecked(true);
         return;
