@@ -54,6 +54,7 @@ import SubscriptionView from './components/SubscriptionView';
 import AdminConsole from './components/AdminConsole';
 import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
 import { canUse, checkLimit } from './lib/subscriptionGate.js';
+import { identifyPostHogUser, resetPostHogUser } from './lib/posthog.js';
 import './pages/AuthPage.css';
 
 // --- UTILITAIRES DE FORMATAGE ---
@@ -210,6 +211,9 @@ export default function App() {
     // Récupère la session courante au démarrage
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSupabaseSession(session);
+      if (session?.user) {
+        identifyPostHogUser(session.user);
+      }
       setAuthLoading(false);
     });
 
@@ -219,6 +223,11 @@ export default function App() {
         setIsPasswordRecovery(true);
       }
       setSupabaseSession(session);
+      if (session?.user) {
+        identifyPostHogUser(session.user);
+      } else if (event === 'SIGNED_OUT') {
+        resetPostHogUser();
+      }
       setAuthLoading(false);
     });
 

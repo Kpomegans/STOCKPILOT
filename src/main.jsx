@@ -1,7 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+import { initPostHog } from './lib/posthog.js';
 import './index.css';
+
+// Initialisation sécurisée de PostHog (si VITE_POSTHOG_PROJECT_TOKEN est défini)
+initPostHog();
 
 // Filet de sécurité anti-écran blanc (mobile iOS/Android & desktop)
 class AppErrorBoundary extends React.Component {
@@ -115,8 +119,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadingForSw) return;
     try {
-      if (sessionStorage.getItem('sp-sw-reloaded') === 'v14') return;
-      sessionStorage.setItem('sp-sw-reloaded', 'v14');
+      if (sessionStorage.getItem('sp-sw-reloaded') === 'v15') return;
+      sessionStorage.setItem('sp-sw-reloaded', 'v15');
     } catch {
       // Ignore en navigation privée
     }
