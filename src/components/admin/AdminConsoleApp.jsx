@@ -436,7 +436,7 @@ export default function AdminConsoleApp() {
           </div>
         </div>
 
-        <nav className="adm-nav">
+        <div className="adm-nav" role="navigation" aria-label="Sections de la console">
           <a
             href="#apercu"
             className="adm-nav-link"
@@ -446,7 +446,7 @@ export default function AdminConsoleApp() {
               navigate('apercu');
             }}
           >
-            <AdminIcon name="home" size={18} />
+            <AdminIcon name="grid" size={18} />
             <span>Aperçu</span>
           </a>
 
@@ -506,7 +506,7 @@ export default function AdminConsoleApp() {
             <AdminIcon name="card" size={18} />
             <span>Paiements</span>
           </a>
-        </nav>
+        </div>
 
         <div className="adm-profile">
           <div className="adm-avatar" aria-hidden="true">A</div>
@@ -518,8 +518,8 @@ export default function AdminConsoleApp() {
       </aside>
 
       {/* CONTENU PRINCIPAL */}
-      <main className="adm-main">
-        <header className="adm-header">
+      <div className="adm-main" role="main">
+        <div className="adm-header" role="banner">
           <div>
             <h1 className="adm-title">{headerInfo.title}</h1>
             <p className="adm-subtitle">{headerInfo.subtitle}</p>
@@ -531,7 +531,7 @@ export default function AdminConsoleApp() {
               <span>En direct (simulation)</span>
             </span>
           </div>
-        </header>
+        </div>
 
         {/* ========== ÉCRAN 1 : APERÇU ========== */}
         {route === 'apercu' && (
@@ -1180,7 +1180,7 @@ export default function AdminConsoleApp() {
             </section>
           </>
         )}
-      </main>
+      </div>
 
       {/* PANNEAU LATÉRAL : FICHE DU COMPTE */}
       {selectedAccount && (
