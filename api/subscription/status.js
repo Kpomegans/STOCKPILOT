@@ -44,6 +44,24 @@ export function buildSubscriptionSnapshot(subRow, userCreatedAt) {
     };
   }
 
+  // Abonnement payant explicitement expiré en base (sans période de grâce)
+  if (subRow && subRow.plan !== 'essai' && subRow.status === 'expire') {
+    const planConfig = getPlanConfig(subRow.plan);
+    const refEnd = subRow.current_period_ends_at || subRow.updated_at || new Date(nowMs).toISOString();
+    return {
+      state: 'lecture_seule',
+      plan: planConfig.id,
+      planName: planConfig.name,
+      expiredType: 'subscription',
+      daysRemaining: 0,
+      reminderLevel: null,
+      startsAt: subRow.starts_at || subRow.created_at,
+      endsAt: refEnd,
+      graceUntil: refEnd,
+      readOnly: true
+    };
+  }
+
   // Essai gratuit de 30 jours avec accès complet au plan Business (aucune période de grâce)
   const createdMs = userCreatedAt ? new Date(userCreatedAt).getTime() : nowMs;
   const trialEndMs = subRow?.trial_ends_at

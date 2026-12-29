@@ -383,15 +383,26 @@ export default function SubscriptionView({
   const currentSubRank =
     subscription?.state === 'actif' ? currentSubPlanConfig.rank : 0;
 
-  const expiredBanner = {
-    title: 'Abonnement expiré · Réabonnement requis',
-    desc: 'Votre période d’abonnement ou d’essai gratuit est terminée. Choisissez un plan ci-dessous pour vous réabonner et retrouver immédiatement l’accès à toutes vos pages StockPilot.',
-    bg: '#fef2f2',
-    border: '#ef4444',
-    color: '#dc2626',
-    text: '#7f1d1d',
-    subText: '#991b1b'
-  };
+  const isTrialExpired = subscription?.expiredType === 'trial' || subscription?.plan === 'essai';
+  const expiredBanner = isTrialExpired
+    ? {
+        title: `Essai gratuit de ${TRIAL_DAYS} jours terminé · Abonnement requis`,
+        desc: `Votre période d’essai gratuit de ${TRIAL_DAYS} jours est terminée. Choisissez un plan d’abonnement ci-dessous pour continuer à utiliser StockPilot et débloquer immédiatement toutes vos pages.`,
+        bg: '#fef2f2',
+        border: '#ef4444',
+        color: '#dc2626',
+        text: '#7f1d1d',
+        subText: '#991b1b'
+      }
+    : {
+        title: 'Abonnement expiré · Réabonnement requis',
+        desc: 'Votre période d’abonnement est terminée. Choisissez un plan d’abonnement ci-dessous pour vous réabonner et retrouver immédiatement l’accès à toutes vos pages StockPilot.',
+        bg: '#fef2f2',
+        border: '#ef4444',
+        color: '#dc2626',
+        text: '#7f1d1d',
+        subText: '#991b1b'
+      };
 
   const stateBannerConfig = {
     essai: {

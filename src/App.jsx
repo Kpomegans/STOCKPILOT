@@ -607,7 +607,10 @@ export default function App() {
     }
 
     const createdMs = userCreatedAt ? new Date(userCreatedAt).getTime() : nowMs;
-    const trialEndMs = createdMs + TRIAL_DAYS * 86400000;
+    const trialEndMs =
+      cachedSub && cachedSub.plan === 'essai' && cachedSub.endsAt
+        ? new Date(cachedSub.endsAt).getTime()
+        : createdMs + TRIAL_DAYS * 86400000;
 
     if (trialEndMs > nowMs) {
       const days = Math.max(1, Math.ceil((trialEndMs - nowMs) / 86400000));
@@ -1571,11 +1574,13 @@ export default function App() {
           <div style={{ textAlign: 'center', maxWidth: 560, margin: '0 auto 24px' }}>
             <h1 style={{ margin: '0 0 8px', fontSize: 24, fontWeight: 800, color: '#0f172a' }}>
               {subscriptionInfo.expiredType === 'trial'
-                ? 'Votre essai gratuit est terminé'
-                : 'Votre abonnement est terminé'}
+                ? `Votre essai gratuit de ${TRIAL_DAYS} jours est terminé`
+                : 'Votre abonnement est expiré'}
             </h1>
             <p style={{ margin: 0, fontSize: 14.5, color: '#475569', lineHeight: 1.55 }}>
-              Veuillez vous réabonner ci-dessous pour retrouver immédiatement l&apos;accès complet à votre boutique StockPilot.
+              {subscriptionInfo.expiredType === 'trial'
+                ? "Choisissez un plan d'abonnement ci-dessous pour continuer à utiliser StockPilot et débloquer immédiatement toutes vos pages."
+                : "Veuillez vous réabonner ci-dessous pour retrouver immédiatement l'accès complet à votre boutique StockPilot."}
             </p>
           </div>
 
