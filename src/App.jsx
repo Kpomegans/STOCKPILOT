@@ -229,6 +229,7 @@ export default function App() {
         resetPostHogUser();
         setSubscriptionChecked(false);
         setWelcomeSubscription(null);
+        setExpiredTab('plans');
       }
       setAuthLoading(false);
     });
@@ -241,6 +242,7 @@ export default function App() {
     setShowLogoutModal(false);
     setSubscriptionChecked(false);
     setWelcomeSubscription(null);
+    setExpiredTab('plans');
     await supabase.auth.signOut();
     // onAuthStateChange mettra supabaseSession à null automatiquement
   };
@@ -341,7 +343,13 @@ export default function App() {
   const [subscriptionPayments, setSubscriptionPayments] = useState([]);
   const [subscriptionChecked, setSubscriptionChecked] = useState(false);
   const [welcomeSubscription, setWelcomeSubscription] = useState(null);
+  const [expiredTab, setExpiredTab] = useState('plans'); // 'plans' | 'invoices'
   const [initialSubPlan, setInitialSubPlan] = useState(null);
+
+  const isAccountExpired =
+    subscriptionInfo.state === 'lecture_seule' ||
+    subscriptionInfo.state === 'grace' ||
+    Boolean(subscriptionInfo.readOnly);
   const [initialSubStep, setInitialSubStep] = useState('plans');
   const [upgradePrompt, setUpgradePrompt] = useState(null);
 
@@ -725,8 +733,23 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!supabaseSession || !hasCompanyName) return;
+    if (!supabaseSession || !hasCompanyName) return undefined;
     refreshSubscriptionStatus(supabaseSession);
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSubscriptionStatus(supabaseSession);
+      }
+    };
+    const intervalId = setInterval(() => {
+      refreshSubscriptionStatus(supabaseSession);
+    }, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [supabaseSession, hasCompanyName]);
 
   // Ouvrir automatiquement l'écran abonnement lors d'un retour de paiement ou reprise
@@ -1110,6 +1133,11 @@ export default function App() {
   const totalToPay = subtotal - discountVal;
 
   const handleAddToCart = (prod) => {
+    if (isAccountExpired) {
+      setExpiredTab('plans');
+      showToast('Essai ou abonnement expiré : choisissez un plan pour vendre.');
+      return;
+    }
     const currentQty = cart[prod.id] || 0;
     if (currentQty + 1 > prod.s) {
       showToast(`Stock insuffisant : ${prod.s} max`);
@@ -1129,7 +1157,8 @@ export default function App() {
 
   // --- ENCAISSEMENT : AJOUT AUTOMATIQUE AU PRIX DU DASHBOARD ---
   const handleValidateSale = () => {
-    if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) {
+    if (isAccountExpired || !requireFeature('unlimitedSales', 'Abonnement requis pour vendre')) {
+      setExpiredTab('plans');
       return;
     }
     if (!cartLines.length) return;
@@ -1207,6 +1236,11 @@ export default function App() {
   };
 
   const handleAddProduct = async () => {
+    if (isAccountExpired) {
+      setExpiredTab('plans');
+      showToast('Essai ou abonnement expiré : choisissez un plan pour ajouter un produit.');
+      return;
+    }
     if (!requireLimit('products', products.length, 'Limite de produits atteinte')) {
       return;
     }
@@ -1327,7 +1361,8 @@ export default function App() {
   };
 
   const handleReceiveStock = (productId, qtyToReceive) => {
-    if (!requireFeature('unlimitedSales', 'Mode lecture seule actif')) {
+    if (isAccountExpired || !requireFeature('unlimitedSales', 'Abonnement requis pour gérer le stock')) {
+      setExpiredTab('plans');
       return;
     }
     const qty = parseInt(qtyToReceive, 10);
@@ -1491,14 +1526,9 @@ export default function App() {
   }
 
   // ABONNEMENT OU ESSAI EXPIRÉ (aucune période de grâce) :
-  // Page blanche exclusive affichant uniquement le message de réabonnement et la page d'abonnement.
-  // Aucun accès aux autres pages, ni au menu, ni à la barre de navigation.
-  const isSubscriptionExpired =
-    subscriptionInfo.state === 'lecture_seule' ||
-    subscriptionInfo.state === 'grace' ||
-    Boolean(subscriptionInfo.readOnly);
-
-  if (isSubscriptionExpired) {
+  // Page blanche exclusive affichant les plans d'abonnement (et accès lecture seule aux anciennes factures).
+  // Aucun accès au tableau de bord, à la vente, au stock, à l'ajout de produits ni aux autres fonctionnalités.
+  if (isAccountExpired) {
     return (
       <div
         style={{
@@ -1571,7 +1601,7 @@ export default function App() {
             </button>
           </div>
 
-          <div style={{ textAlign: 'center', maxWidth: 560, margin: '0 auto 24px' }}>
+          <div style={{ textAlign: 'center', maxWidth: 580, margin: '0 auto 20px' }}>
             <h1 style={{ margin: '0 0 8px', fontSize: 24, fontWeight: 800, color: '#0f172a' }}>
               {subscriptionInfo.expiredType === 'trial'
                 ? `Votre essai gratuit de ${TRIAL_DAYS} jours est terminé`
@@ -1579,30 +1609,203 @@ export default function App() {
             </h1>
             <p style={{ margin: 0, fontSize: 14.5, color: '#475569', lineHeight: 1.55 }}>
               {subscriptionInfo.expiredType === 'trial'
-                ? "Choisissez un plan d'abonnement ci-dessous pour continuer à utiliser StockPilot et débloquer immédiatement toutes vos pages."
+                ? "Choisissez un plan d'abonnement ci-dessous pour continuer à utiliser StockPilot. L'accès au tableau de bord, à la vente et au stock est suspendu jusqu'au paiement."
                 : "Veuillez vous réabonner ci-dessous pour retrouver immédiatement l'accès complet à votre boutique StockPilot."}
             </p>
           </div>
 
-          <SubscriptionView
-            isLockedWall
-            session={supabaseSession}
-            companyName={currentShop.co}
-            subscription={subscriptionInfo}
-            payments={subscriptionPayments}
-            currentUsage={{
-              products: products.length,
-              shops: totalStoresCount,
-              users: 1
+          {/* Bascule exclusive : Plans d'abonnement / Anciennes factures (lecture seule) */}
+          <div
+            role="tablist"
+            aria-label="Options de compte expiré"
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 22
             }}
-            initialPlan={initialSubPlan}
-            initialStep="plans"
-            pendingReturnRef={pendingReturnRef}
-            onClearPendingReturnRef={() => setPendingReturnRef('')}
-            onSubscriptionUpdated={handleSubscriptionUpdated}
-            onGoToDashboard={() => setCurrentTab('accueil')}
-            notify={showToast}
-          />
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expiredTab === 'plans'}
+              onClick={() => setExpiredTab('plans')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '10px 16px',
+                borderRadius: 999,
+                border: expiredTab === 'plans' ? '1.5px solid #054a29' : '1px solid #cbd5e1',
+                background: expiredTab === 'plans' ? '#054a29' : '#ffffff',
+                color: expiredTab === 'plans' ? '#ffffff' : '#334155',
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Crown size={15} />
+              <span>Plans d&apos;abonnement</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expiredTab === 'invoices'}
+              onClick={() => setExpiredTab('invoices')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '10px 16px',
+                borderRadius: 999,
+                border: expiredTab === 'invoices' ? '1.5px solid #054a29' : '1px solid #cbd5e1',
+                background: expiredTab === 'invoices' ? '#054a29' : '#ffffff',
+                color: expiredTab === 'invoices' ? '#ffffff' : '#334155',
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Receipt size={15} />
+              <span>Mes anciennes factures ({newSales.length})</span>
+            </button>
+          </div>
+
+          {expiredTab === 'plans' ? (
+            <SubscriptionView
+              isLockedWall
+              session={supabaseSession}
+              companyName={currentShop.co}
+              subscription={subscriptionInfo}
+              payments={subscriptionPayments}
+              currentUsage={{
+                products: products.length,
+                shops: totalStoresCount,
+                users: 1
+              }}
+              initialPlan={initialSubPlan}
+              initialStep="plans"
+              pendingReturnRef={pendingReturnRef}
+              onClearPendingReturnRef={() => setPendingReturnRef('')}
+              onSubscriptionUpdated={handleSubscriptionUpdated}
+              onGoToDashboard={() => setCurrentTab('accueil')}
+              notify={showToast}
+            />
+          ) : (
+            <div
+              style={{
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 18,
+                padding: '20px 16px',
+                maxWidth: 760,
+                margin: '0 auto'
+              }}
+            >
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  borderRadius: 12,
+                  padding: '10px 14px',
+                  marginBottom: 16,
+                  fontSize: 13,
+                  color: '#7f1d1d',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10
+                }}
+              >
+                <span>
+                  Accès en <b>lecture seule</b> à vos anciennes factures uniquement. Pour vendre ou gérer votre stock, activez un abonnement.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpiredTab('plans')}
+                  style={{
+                    padding: '7px 12px',
+                    borderRadius: 8,
+                    background: '#054a29',
+                    color: '#ffffff',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    border: 0,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  Voir les plans
+                </button>
+              </div>
+
+              <h2 style={{ margin: '0 0 12px', fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
+                Mes anciennes factures
+              </h2>
+
+              {newSales.length === 0 ? (
+                <p style={{ margin: '12px 0', fontSize: 14, color: '#64748b', textAlign: 'center' }}>
+                  Aucune ancienne facture enregistrée pour le moment.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {newSales.map((s, idx) => (
+                    <div
+                      key={s.no || idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        padding: '12px 14px',
+                        borderRadius: 12,
+                        border: '1px solid #e2e8f0',
+                        background: '#f8fafc'
+                      }}
+                    >
+                      <div style={{ minWidth: 160 }}>
+                        <div style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>
+                          {s.no || `Facture #${idx + 1}`}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                          {s.date || '—'}{s.t ? ` · ${s.t}` : ''} · {s.cl || 'Client de passage'} · {s.pay || '—'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <strong style={{ fontSize: 14.5, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                          {fmt(s.tot)} FCFA
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => downloadReceipt(s, showToast)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '8px 12px',
+                            borderRadius: 9,
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            color: '#0f172a',
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          <Download size={14} />
+                          <span>PDF</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className={`toast ${toast ? 'on' : ''}`}>{toast}</div>
         </div>
