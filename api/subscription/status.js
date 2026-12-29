@@ -1,4 +1,4 @@
-import { GRACE_DAYS, PLANS, REMINDER_DAYS, TRIAL_DAYS, getPlanConfig } from '../../plans.config.js';
+import { PLANS, REMINDER_DAYS, TRIAL_DAYS, getPlanConfig } from '../../plans.config.js';
 import { getSupabaseAdmin, getUserCompanyId, verifyUserFromRequest } from '../_payments/supabaseAdmin.js';
 
 function daysRemaining(targetDate) {
@@ -13,9 +13,6 @@ export function buildSubscriptionSnapshot(subRow, userCreatedAt) {
   if (subRow && subRow.plan !== 'essai' && subRow.status === 'actif' && subRow.current_period_ends_at) {
     const planConfig = getPlanConfig(subRow.plan);
     const endMs = new Date(subRow.current_period_ends_at).getTime();
-    const graceEndMs = subRow.grace_until
-      ? new Date(subRow.grace_until).getTime()
-      : endMs + GRACE_DAYS * 86400000;
 
     if (endMs > nowMs) {
       const days = daysRemaining(subRow.current_period_ends_at);
@@ -27,44 +24,31 @@ export function buildSubscriptionSnapshot(subRow, userCreatedAt) {
         reminderLevel: REMINDER_DAYS.includes(days) ? `J-${days}` : days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
         startsAt: subRow.starts_at || subRow.created_at,
         endsAt: subRow.current_period_ends_at,
-        graceUntil: new Date(graceEndMs).toISOString(),
+        graceUntil: new Date(endMs).toISOString(),
         readOnly: false
       };
     }
 
-    if (graceEndMs > nowMs) {
-      return {
-        state: 'grace',
-        plan: planConfig.id,
-        planName: planConfig.name,
-        daysRemaining: daysRemaining(graceEndMs),
-        reminderLevel: null,
-        startsAt: subRow.starts_at || subRow.created_at,
-        endsAt: subRow.current_period_ends_at,
-        graceUntil: new Date(graceEndMs).toISOString(),
-        readOnly: false
-      };
-    }
-
+    // Aucune période de grâce : accès immédiatement verrouillé sur la page de réabonnement
     return {
       state: 'lecture_seule',
       plan: planConfig.id,
       planName: planConfig.name,
+      expiredType: 'subscription',
       daysRemaining: 0,
       reminderLevel: null,
       startsAt: subRow.starts_at || subRow.created_at,
       endsAt: subRow.current_period_ends_at,
-      graceUntil: new Date(graceEndMs).toISOString(),
+      graceUntil: new Date(endMs).toISOString(),
       readOnly: true
     };
   }
 
-  // Essai gratuit de 30 jours avec accès complet au plan Business
+  // Essai gratuit de 30 jours avec accès complet au plan Business (aucune période de grâce)
   const createdMs = userCreatedAt ? new Date(userCreatedAt).getTime() : nowMs;
   const trialEndMs = subRow?.trial_ends_at
     ? new Date(subRow.trial_ends_at).getTime()
     : createdMs + TRIAL_DAYS * 86400000;
-  const graceEndMs = trialEndMs + GRACE_DAYS * 86400000;
 
   if (trialEndMs > nowMs) {
     const days = daysRemaining(trialEndMs);
@@ -77,22 +61,7 @@ export function buildSubscriptionSnapshot(subRow, userCreatedAt) {
       reminderLevel: days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
       startsAt: new Date(createdMs).toISOString(),
       endsAt: new Date(trialEndMs).toISOString(),
-      graceUntil: new Date(graceEndMs).toISOString(),
-      readOnly: false
-    };
-  }
-
-  if (graceEndMs > nowMs) {
-    return {
-      state: 'grace',
-      plan: 'essai',
-      effectivePlan: 'business',
-      planName: 'Fin d’essai (période de grâce)',
-      daysRemaining: daysRemaining(graceEndMs),
-      reminderLevel: null,
-      startsAt: new Date(createdMs).toISOString(),
-      endsAt: new Date(trialEndMs).toISOString(),
-      graceUntil: new Date(graceEndMs).toISOString(),
+      graceUntil: new Date(trialEndMs).toISOString(),
       readOnly: false
     };
   }
@@ -102,11 +71,12 @@ export function buildSubscriptionSnapshot(subRow, userCreatedAt) {
     plan: 'essai',
     effectivePlan: 'starter',
     planName: 'Essai expiré',
+    expiredType: 'trial',
     daysRemaining: 0,
     reminderLevel: null,
     startsAt: new Date(createdMs).toISOString(),
     endsAt: new Date(trialEndMs).toISOString(),
-    graceUntil: new Date(graceEndMs).toISOString(),
+    graceUntil: new Date(trialEndMs).toISOString(),
     readOnly: true
   };
 }

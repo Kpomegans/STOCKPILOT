@@ -1,4 +1,4 @@
-import { GRACE_DAYS, TRIAL_DAYS, getPlanConfig } from '../../plans.config.js';
+import { TRIAL_DAYS, getPlanConfig } from '../../plans.config.js';
 import { getSupabaseAdmin } from '../_payments/supabaseAdmin.js';
 import { withAdminAuth } from '../lib/adminAuth.js';
 
@@ -205,33 +205,26 @@ async function handler(req, res) {
       let dueAt = sub?.trial_ends_at
         ? new Date(sub.trial_ends_at).getTime()
         : createdAt + TRIAL_DAYS * MS_DAY;
-      let graceEndsAt = dueAt + GRACE_DAYS * MS_DAY;
+      let graceEndsAt = dueAt;
       let monthlyRevenue = 0;
 
       if (sub && sub.plan && sub.plan !== 'essai' && sub.status === 'actif' && sub.current_period_ends_at) {
         const planCfg = getPlanConfig(sub.plan);
         const endMs = new Date(sub.current_period_ends_at).getTime();
-        const graceMs = sub.grace_until
-          ? new Date(sub.grace_until).getTime()
-          : endMs + GRACE_DAYS * MS_DAY;
         plan = planCfg.id;
         duration = durationIdFromMonths(sub.duration_months || 1);
         dueAt = endMs;
-        graceEndsAt = graceMs;
+        graceEndsAt = endMs;
 
+        // Aucune période de grâce : expiration immédiate à échéance
         if (endMs > nowMs) {
           status = 'active';
-          monthlyRevenue = computeMonthlyEq(plan, sub.duration_months || 1);
-        } else if (graceMs > nowMs) {
-          status = 'grace';
           monthlyRevenue = computeMonthlyEq(plan, sub.duration_months || 1);
         } else {
           status = 'read_only';
         }
       } else if (dueAt > nowMs) {
         status = 'trial';
-      } else if (graceEndsAt > nowMs) {
-        status = 'grace';
       } else {
         status = 'trial_ended';
       }

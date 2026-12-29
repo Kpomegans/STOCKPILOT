@@ -59,6 +59,8 @@ export default function SubscriptionView({
   pendingReturnRef,
   onClearPendingReturnRef,
   onSubscriptionUpdated,
+  onGoToDashboard,
+  isLockedWall = false,
   notify
 }) {
   const userId = session?.user?.id || 'guest';
@@ -381,6 +383,16 @@ export default function SubscriptionView({
   const currentSubRank =
     subscription?.state === 'actif' ? currentSubPlanConfig.rank : 0;
 
+  const expiredBanner = {
+    title: 'Abonnement expiré · Réabonnement requis',
+    desc: 'Votre période d’abonnement ou d’essai gratuit est terminée. Choisissez un plan ci-dessous pour vous réabonner et retrouver immédiatement l’accès à toutes vos pages StockPilot.',
+    bg: '#fef2f2',
+    border: '#ef4444',
+    color: '#dc2626',
+    text: '#7f1d1d',
+    subText: '#991b1b'
+  };
+
   const stateBannerConfig = {
     essai: {
       title: `Essai gratuit · ${subscription?.daysRemaining ?? TRIAL_DAYS} jour(s) restant(s)`,
@@ -400,25 +412,9 @@ export default function SubscriptionView({
       text: '#064e3b',
       subText: '#065f46'
     },
-    grace: {
-      title: `Période de grâce · ${subscription?.daysRemaining ?? 0} jour(s) restant(s)`,
-      desc: `Votre abonnement a expiré le ${formatDateFr(subscription?.endsAt)}. Renouvelez avant le ${formatDateFr(subscription?.graceUntil)} pour éviter le passage en lecture seule.`,
-      bg: '#fffbeb',
-      border: '#f59e0b',
-      color: '#b45309',
-      text: '#78350f',
-      subText: '#92400e'
-    },
-    lecture_seule: {
-      title: 'Mode lecture seule actif · Abonnement expiré',
-      desc: 'Vos données sont intactes : vous pouvez consulter et exporter, mais les nouvelles ventes et modifications sont bloquées jusqu’au renouvellement.',
-      bg: '#fef2f2',
-      border: '#ef4444',
-      color: '#dc2626',
-      text: '#7f1d1d',
-      subText: '#991b1b'
-    }
-  }[subscription?.state || 'essai'];
+    grace: expiredBanner,
+    lecture_seule: expiredBanner
+  }[subscription?.state || 'essai'] || expiredBanner;
 
   const latestPayment = Array.isArray(payments) && payments.length > 0 ? payments[0] : null;
   const savedPendingPayment = readSavedPendingPayment();
@@ -430,7 +426,15 @@ export default function SubscriptionView({
         : null;
 
   return (
-    <main className="fullwidth-layout" style={{ marginTop: 14, paddingBottom: 110 }}>
+    <main
+      className="fullwidth-layout"
+      style={{
+        marginTop: isLockedWall ? 0 : 14,
+        padding: isLockedWall ? '0 0 48px' : undefined,
+        paddingBottom: isLockedWall ? 48 : 110,
+        background: isLockedWall ? '#ffffff' : undefined
+      }}
+    >
       {/* 1. DÉLAI RESTANT (ESSAI GRATUIT / ABONNEMENT ACTIF) */}
       <div
         className="card"
@@ -791,10 +795,10 @@ export default function SubscriptionView({
               >
                 <CheckCircle2 size={30} />
               </div>
-              <h2 style={{ margin: '0 0 8px', color: '#059669' }}>Paiement réussi !</h2>
+              <h2 style={{ margin: '0 0 8px', color: '#059669' }}>Bienvenue dans StockPilot !</h2>
               <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink)', lineHeight: 1.5 }}>
-                Paiement reçu, votre abonnement <b>{getPlanConfig(verifyResult.payment?.plan).name}</b> est actif jusqu'au{' '}
-                <b>{formatDateFr(verifyResult.activation?.currentPeriodEndsAt || subscription?.endsAt)}</b>.
+                Paiement reçu avec succès. Votre abonnement <b>{getPlanConfig(verifyResult.payment?.plan).name}</b> est actif jusqu'au{' '}
+                <b>{formatDateFr(verifyResult.activation?.currentPeriodEndsAt || subscription?.endsAt)}</b>. Toutes vos pages sont maintenant débloquées.
               </p>
 
               {/* Reçu officiel */}
@@ -847,11 +851,17 @@ export default function SubscriptionView({
 
               <button
                 type="button"
-                className="qb"
-                style={{ marginTop: 10, width: '100%' }}
-                onClick={() => setStep('plans')}
+                className="cta"
+                style={{ marginTop: 10, width: '100%', background: 'linear-gradient(135deg, #054a29, #097341)' }}
+                onClick={() => {
+                  if (onGoToDashboard) {
+                    onGoToDashboard();
+                  } else {
+                    setStep('plans');
+                  }
+                }}
               >
-                Retour à Mon abonnement
+                Accéder à mon tableau de bord
               </button>
             </div>
           ) : ['echoue', 'annule', 'expire'].includes(verifyResult?.status) ? (

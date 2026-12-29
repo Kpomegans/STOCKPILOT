@@ -4,7 +4,7 @@
  */
 
 export const TRIAL_DAYS = 30;
-export const GRACE_DAYS = 7;
+export const GRACE_DAYS = 0;
 export const REMINDER_DAYS = [3, 1];
 export const DEFAULT_CURRENCY = 'XOF';
 

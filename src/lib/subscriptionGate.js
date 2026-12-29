@@ -89,10 +89,14 @@ export function getEffectivePlanId(subscription) {
 }
 
 /**
- * Détermine si les écritures (ventes, créations, modifications) sont bloquées (mode lecture seule).
+ * Détermine si les écritures et l'accès aux pages métier sont bloqués (abonnement expiré, aucune période de grâce).
  */
 export function isReadOnlySubscription(subscription) {
-  return subscription?.state === 'lecture_seule' || Boolean(subscription?.readOnly);
+  return (
+    subscription?.state === 'lecture_seule' ||
+    subscription?.state === 'grace' ||
+    Boolean(subscription?.readOnly)
+  );
 }
 
 /**

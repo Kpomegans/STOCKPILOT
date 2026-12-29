@@ -52,7 +52,7 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import PwaInstallModal from './components/PwaInstallModal';
 import SubscriptionView from './components/SubscriptionView';
 import AdminConsole from './components/AdminConsole';
-import { PLAN_LIST, TRIAL_DAYS, GRACE_DAYS, getPlanConfig } from '../plans.config.js';
+import { PLAN_LIST, TRIAL_DAYS, getPlanConfig } from '../plans.config.js';
 import { canUse, checkLimit } from './lib/subscriptionGate.js';
 import { identifyPostHogUser, resetPostHogUser } from './lib/posthog.js';
 import './pages/AuthPage.css';
@@ -227,6 +227,8 @@ export default function App() {
         identifyPostHogUser(session.user);
       } else if (event === 'SIGNED_OUT') {
         resetPostHogUser();
+        setSubscriptionChecked(false);
+        setWelcomeSubscription(null);
       }
       setAuthLoading(false);
     });
@@ -237,6 +239,8 @@ export default function App() {
   // Déconnexion sécurisée
   const handleSignOut = async () => {
     setShowLogoutModal(false);
+    setSubscriptionChecked(false);
+    setWelcomeSubscription(null);
     await supabase.auth.signOut();
     // onAuthStateChange mettra supabaseSession à null automatiquement
   };
@@ -335,6 +339,8 @@ export default function App() {
     readOnly: false
   });
   const [subscriptionPayments, setSubscriptionPayments] = useState([]);
+  const [subscriptionChecked, setSubscriptionChecked] = useState(false);
+  const [welcomeSubscription, setWelcomeSubscription] = useState(null);
   const [initialSubPlan, setInitialSubPlan] = useState(null);
   const [initialSubStep, setInitialSubStep] = useState('plans');
   const [upgradePrompt, setUpgradePrompt] = useState(null);
@@ -567,13 +573,11 @@ export default function App() {
   }, [closedDays, currentUserId, supabaseSession, hasCompanyName]);
 
   // Synchronisation du statut d'abonnement depuis le serveur (+ repli local sur created_at)
+  // Aucune période de grâce : dès expiration, state = 'lecture_seule' (réabonnement obligatoire).
   const computeLocalSubscriptionState = (cachedSub, userCreatedAt) => {
     const nowMs = Date.now();
     if (cachedSub && cachedSub.plan !== 'essai' && cachedSub.endsAt) {
       const endMs = new Date(cachedSub.endsAt).getTime();
-      const graceEndMs = cachedSub.graceUntil
-        ? new Date(cachedSub.graceUntil).getTime()
-        : endMs + GRACE_DAYS * 86400000;
       const planCfg = getPlanConfig(cachedSub.plan);
 
       if (endMs > nowMs) {
@@ -585,17 +589,7 @@ export default function App() {
           planName: planCfg.name,
           daysRemaining: days,
           reminderLevel: days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
-          readOnly: false
-        };
-      }
-      if (graceEndMs > nowMs) {
-        return {
-          ...cachedSub,
-          state: 'grace',
-          plan: planCfg.id,
-          planName: planCfg.name,
-          daysRemaining: Math.max(1, Math.ceil((graceEndMs - nowMs) / 86400000)),
-          reminderLevel: null,
+          graceUntil: new Date(endMs).toISOString(),
           readOnly: false
         };
       }
@@ -604,15 +598,16 @@ export default function App() {
         state: 'lecture_seule',
         plan: planCfg.id,
         planName: planCfg.name,
+        expiredType: 'subscription',
         daysRemaining: 0,
         reminderLevel: null,
+        graceUntil: new Date(endMs).toISOString(),
         readOnly: true
       };
     }
 
     const createdMs = userCreatedAt ? new Date(userCreatedAt).getTime() : nowMs;
     const trialEndMs = createdMs + TRIAL_DAYS * 86400000;
-    const graceEndMs = trialEndMs + GRACE_DAYS * 86400000;
 
     if (trialEndMs > nowMs) {
       const days = Math.max(1, Math.ceil((trialEndMs - nowMs) / 86400000));
@@ -624,20 +619,7 @@ export default function App() {
         daysRemaining: days,
         reminderLevel: days <= 1 ? 'J-1' : days <= 3 ? 'J-3' : null,
         endsAt: new Date(trialEndMs).toISOString(),
-        graceUntil: new Date(graceEndMs).toISOString(),
-        readOnly: false
-      };
-    }
-    if (graceEndMs > nowMs) {
-      return {
-        state: 'grace',
-        plan: 'essai',
-        effectivePlan: 'business',
-        planName: 'Fin d’essai (période de grâce)',
-        daysRemaining: Math.max(1, Math.ceil((graceEndMs - nowMs) / 86400000)),
-        reminderLevel: null,
-        endsAt: new Date(trialEndMs).toISOString(),
-        graceUntil: new Date(graceEndMs).toISOString(),
+        graceUntil: new Date(trialEndMs).toISOString(),
         readOnly: false
       };
     }
@@ -646,10 +628,11 @@ export default function App() {
       plan: 'essai',
       effectivePlan: 'starter',
       planName: 'Essai expiré',
+      expiredType: 'trial',
       daysRemaining: 0,
       reminderLevel: null,
       endsAt: new Date(trialEndMs).toISOString(),
-      graceUntil: new Date(graceEndMs).toISOString(),
+      graceUntil: new Date(trialEndMs).toISOString(),
       readOnly: true
     };
   };
@@ -673,6 +656,7 @@ export default function App() {
           try {
             localStorage.setItem(`sp_u_${uid}_subscription`, JSON.stringify(data.subscription));
           } catch {}
+          setSubscriptionChecked(true);
           return;
         }
       }
@@ -685,6 +669,56 @@ export default function App() {
     } catch {}
 
     setSubscriptionInfo(computeLocalSubscriptionState(cachedSub, activeSess.user.created_at));
+    setSubscriptionChecked(true);
+  };
+
+  const handleSubscriptionUpdated = async (verifyRes) => {
+    const uid = supabaseSession?.user?.id || 'guest';
+    const nextPlanCfg = getPlanConfig(verifyRes?.payment?.plan || 'pro');
+    const periodEnd = verifyRes?.activation?.currentPeriodEndsAt || null;
+
+    if (periodEnd) {
+      const nextSub = {
+        state: 'actif',
+        plan: nextPlanCfg.id,
+        planName: nextPlanCfg.name,
+        daysRemaining: Math.max(
+          1,
+          Math.ceil((new Date(periodEnd).getTime() - Date.now()) / 86400000)
+        ),
+        endsAt: periodEnd,
+        graceUntil: periodEnd,
+        readOnly: false
+      };
+      setSubscriptionInfo(nextSub);
+      try {
+        localStorage.setItem(`sp_u_${uid}_subscription`, JSON.stringify(nextSub));
+      } catch {}
+    }
+
+    await refreshSubscriptionStatus();
+
+    if (verifyRes?.status === 'reussi') {
+      const ref = verifyRes?.payment?.reference || 'active';
+      const welcomeKey = `sp_u_${uid}_welcomed_ref_${ref}`;
+      let alreadyWelcomed = false;
+      try {
+        alreadyWelcomed = localStorage.getItem(welcomeKey) === 'true';
+      } catch {}
+
+      if (!alreadyWelcomed) {
+        try {
+          localStorage.setItem(welcomeKey, 'true');
+        } catch {}
+        setWelcomeSubscription({
+          planName: nextPlanCfg.name,
+          endsAt: periodEnd || subscriptionInfo.endsAt,
+          reference: ref
+        });
+        setCurrentTab('accueil');
+        showToast(`Bienvenue dans StockPilot ! Votre abonnement ${nextPlanCfg.name} est actif.`);
+      }
+    }
   };
 
   useEffect(() => {
@@ -1432,6 +1466,145 @@ export default function App() {
     );
   }
 
+  // Attendre la vérification du statut d'abonnement pour ne jamais flasher les autres pages si expiré
+  if (!subscriptionChecked) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        background: '#ffffff',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexDirection: 'column',
+        gap: '0.85rem',
+        color: '#0f172a',
+        fontFamily: 'Inter, system-ui, -apple-system, sans-serif'
+      }}>
+        <p style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#64748b' }}>
+          Vérification de votre abonnement…
+        </p>
+      </div>
+    );
+  }
+
+  // ABONNEMENT OU ESSAI EXPIRÉ (aucune période de grâce) :
+  // Page blanche exclusive affichant uniquement le message de réabonnement et la page d'abonnement.
+  // Aucun accès aux autres pages, ni au menu, ni à la barre de navigation.
+  const isSubscriptionExpired =
+    subscriptionInfo.state === 'lecture_seule' ||
+    subscriptionInfo.state === 'grace' ||
+    Boolean(subscriptionInfo.readOnly);
+
+  if (isSubscriptionExpired) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          background: '#ffffff',
+          color: '#0f172a',
+          colorScheme: 'light',
+          '--bg': '#f8fafc',
+          '--card': '#ffffff',
+          '--ink': '#0f172a',
+          '--mute': '#475569',
+          '--line': '#e2e8f0',
+          padding: '24px 16px 40px',
+          fontFamily: 'Inter, system-ui, -apple-system, sans-serif'
+        }}
+      >
+        <div style={{ maxWidth: 960, margin: '0 auto' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+              paddingBottom: 18,
+              marginBottom: 20,
+              borderBottom: '1px solid #e2e8f0'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  background: '#054a29',
+                  color: '#4ddc17',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0
+                }}
+              >
+                <Crown size={20} />
+              </div>
+              <div>
+                <div style={{ fontSize: 17, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                  StockPilot
+                </div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>
+                  {currentShop.co}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              style={{
+                padding: '9px 14px',
+                borderRadius: 10,
+                border: '1px solid #e2e8f0',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              Se déconnecter
+            </button>
+          </div>
+
+          <div style={{ textAlign: 'center', maxWidth: 560, margin: '0 auto 24px' }}>
+            <h1 style={{ margin: '0 0 8px', fontSize: 24, fontWeight: 800, color: '#0f172a' }}>
+              {subscriptionInfo.expiredType === 'trial'
+                ? 'Votre essai gratuit est terminé'
+                : 'Votre abonnement est terminé'}
+            </h1>
+            <p style={{ margin: 0, fontSize: 14.5, color: '#475569', lineHeight: 1.55 }}>
+              Veuillez vous réabonner ci-dessous pour retrouver immédiatement l&apos;accès complet à votre boutique StockPilot.
+            </p>
+          </div>
+
+          <SubscriptionView
+            isLockedWall
+            session={supabaseSession}
+            companyName={currentShop.co}
+            subscription={subscriptionInfo}
+            payments={subscriptionPayments}
+            currentUsage={{
+              products: products.length,
+              shops: totalStoresCount,
+              users: 1
+            }}
+            initialPlan={initialSubPlan}
+            initialStep="plans"
+            pendingReturnRef={pendingReturnRef}
+            onClearPendingReturnRef={() => setPendingReturnRef('')}
+            onSubscriptionUpdated={handleSubscriptionUpdated}
+            onGoToDashboard={() => setCurrentTab('accueil')}
+            notify={showToast}
+          />
+
+          <div className={`toast ${toast ? 'on' : ''}`}>{toast}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app">
       {/* HEADER PRINCIPAL : STYLE FIDÈLE À LA MAQUETTE */}
@@ -1538,27 +1711,13 @@ export default function App() {
             }}
             style={{
               border: 0,
-              cursor: 'pointer',
-              background:
-                subscriptionInfo.state === 'lecture_seule'
-                  ? 'rgba(239, 68, 68, 0.9)'
-                  : subscriptionInfo.state === 'grace'
-                    ? 'rgba(245, 158, 11, 0.9)'
-                    : undefined,
-              color:
-                subscriptionInfo.state === 'lecture_seule' || subscriptionInfo.state === 'grace'
-                  ? '#fff'
-                  : undefined
+              cursor: 'pointer'
             }}
             title="Voir les plans d'abonnement et gérer votre formule"
           >
             {subscriptionInfo.state === 'actif'
               ? `${subscriptionInfo.planName} · ${subscriptionInfo.daysRemaining} j restants`
-              : subscriptionInfo.state === 'grace'
-                ? `Grâce · ${subscriptionInfo.daysRemaining} j restants — Renouveler`
-                : subscriptionInfo.state === 'lecture_seule'
-                  ? 'Lecture seule · Renouveler'
-                  : `Essai gratuit · ${subscriptionInfo.daysRemaining} jours restants`}
+              : `Essai gratuit · ${subscriptionInfo.daysRemaining} jours restants`}
           </button>
           {currentPermissions.canClose && (
             <button
@@ -1583,55 +1742,31 @@ export default function App() {
         </div>
       </header>
 
-      {/* BANNIÈRES RAPPELS J-3 / J-1, PÉRIODE DE GRÂCE 7J & MODE LECTURE SEULE */}
-      {(subscriptionInfo.state === 'lecture_seule' ||
-        subscriptionInfo.state === 'grace' ||
-        subscriptionInfo.reminderLevel === 'J-3' ||
+      {/* BANNIÈRES RAPPELS J-3 / J-1 (plus de période de grâce : expiration = page de réabonnement exclusive) */}
+      {(subscriptionInfo.reminderLevel === 'J-3' ||
         subscriptionInfo.reminderLevel === 'J-1') &&
         currentTab !== 'abonnement' &&
         currentTab !== 'parametres' && (
           <div
             className="sp-reminder-banner"
             style={{
-              background:
-                subscriptionInfo.state === 'lecture_seule'
-                  ? 'rgba(239, 68, 68, 0.12)'
-                  : subscriptionInfo.state === 'grace'
-                    ? 'rgba(245, 158, 11, 0.14)'
-                    : 'rgba(5, 150, 105, 0.1)',
-              border:
-                subscriptionInfo.state === 'lecture_seule'
-                  ? '1.5px solid rgba(239, 68, 68, 0.45)'
-                  : subscriptionInfo.state === 'grace'
-                    ? '1.5px solid rgba(245, 158, 11, 0.5)'
-                    : '1.5px solid rgba(5, 150, 105, 0.4)'
+              background: 'rgba(5, 150, 105, 0.1)',
+              border: '1.5px solid rgba(5, 150, 105, 0.4)'
             }}
           >
             <div style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--ink)' }}>
-              {subscriptionInfo.state === 'lecture_seule' ? (
-                <>
-                  <b style={{ color: '#dc2626' }}>Mode lecture seule actif :</b> vos données sont protégées (consultation et export ouverts), mais les ventes et modifications sont bloquées.
-                </>
-              ) : subscriptionInfo.state === 'grace' ? (
-                <>
-                  <b style={{ color: '#b45309' }}>Période de grâce ({subscriptionInfo.daysRemaining} j restants) :</b> renouvelez maintenant pour éviter le passage en mode lecture seule.
-                </>
-              ) : (
-                <>
-                  <b style={{ color: '#059669' }}>Rappel {subscriptionInfo.reminderLevel} :</b> votre {subscriptionInfo.state === 'essai' ? 'essai gratuit' : 'abonnement'} arrive à échéance dans <b>{subscriptionInfo.daysRemaining} jour(s)</b>.
-                </>
-              )}
+              <b style={{ color: '#059669' }}>Rappel {subscriptionInfo.reminderLevel} :</b> votre {subscriptionInfo.state === 'essai' ? 'essai gratuit' : 'abonnement'} arrive à échéance dans <b>{subscriptionInfo.daysRemaining} jour(s)</b>. Sans renouvellement, l&apos;accès sera redirigé vers la page d&apos;abonnement.
             </div>
             <button
               type="button"
               className="qb"
               onClick={() => {
                 setInitialSubPlan(subscriptionInfo.plan !== 'essai' ? subscriptionInfo.plan : 'pro');
-                setInitialSubStep(subscriptionInfo.state === 'essai' ? 'plans' : 'summary');
+                setInitialSubStep('plans');
                 setCurrentTab('parametres');
               }}
               style={{
-                background: subscriptionInfo.state === 'lecture_seule' ? '#dc2626' : '#054a29',
+                background: '#054a29',
                 color: '#fff',
                 fontWeight: 700,
                 padding: '9px 14px',
@@ -2937,31 +3072,74 @@ export default function App() {
           initialStep={initialSubStep}
           pendingReturnRef={pendingReturnRef}
           onClearPendingReturnRef={() => setPendingReturnRef('')}
-          onSubscriptionUpdated={async (verifyRes) => {
-            if (verifyRes?.activation?.currentPeriodEndsAt) {
-              const uid = supabaseSession?.user?.id || 'guest';
-              const nextPlanCfg = getPlanConfig(verifyRes.payment?.plan || 'pro');
-              const nextSub = {
-                state: 'actif',
-                plan: nextPlanCfg.id,
-                planName: nextPlanCfg.name,
-                daysRemaining: Math.max(
-                  1,
-                  Math.ceil((new Date(verifyRes.activation.currentPeriodEndsAt).getTime() - Date.now()) / 86400000)
-                ),
-                endsAt: verifyRes.activation.currentPeriodEndsAt,
-                graceUntil: verifyRes.activation.graceUntil,
-                readOnly: false
-              };
-              setSubscriptionInfo(nextSub);
-              try {
-                localStorage.setItem(`sp_u_${uid}_subscription`, JSON.stringify(nextSub));
-              } catch {}
-            }
-            await refreshSubscriptionStatus();
-          }}
+          onSubscriptionUpdated={handleSubscriptionUpdated}
+          onGoToDashboard={() => setCurrentTab('accueil')}
           notify={showToast}
         />
+      )}
+
+      {/* ÉCRAN / MODAL DE BIENVENUE APRÈS ABONNEMENT */}
+      {welcomeSubscription && (
+        <div className="ov" style={{ zIndex: 1100 }}>
+          <div
+            className="card modal-content-wrap"
+            style={{
+              maxWidth: 440,
+              textAlign: 'center',
+              background: '#ffffff',
+              color: '#0f172a',
+              padding: '28px 24px',
+              borderRadius: 20
+            }}
+          >
+            <div
+              style={{
+                width: 60,
+                height: 60,
+                borderRadius: '50%',
+                background: '#dcfce7',
+                color: '#059669',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 14
+              }}
+            >
+              <CheckCircle2 size={32} />
+            </div>
+            <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 800, color: '#064e3b' }}>
+              Bienvenue dans StockPilot !
+            </h2>
+            <p style={{ margin: '0 0 20px', fontSize: 14.5, color: '#475569', lineHeight: 1.55 }}>
+              Merci pour votre abonnement à la formule <b>{welcomeSubscription.planName}</b>.
+              {welcomeSubscription.endsAt ? (
+                <>
+                  {' '}Votre accès complet est actif jusqu&apos;au{' '}
+                  <b>{new Date(welcomeSubscription.endsAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</b>.
+                </>
+              ) : (
+                <> Votre accès complet à toutes vos pages est maintenant actif.</>
+              )}
+            </p>
+            <button
+              type="button"
+              className="cta"
+              style={{
+                width: '100%',
+                margin: 0,
+                minHeight: 46,
+                background: 'linear-gradient(135deg, #054a29, #097341)',
+                color: '#ffffff'
+              }}
+              onClick={() => {
+                setWelcomeSubscription(null);
+                setCurrentTab('accueil');
+              }}
+            >
+              Accéder à mon tableau de bord
+            </button>
+          </div>
+        </div>
       )}
 
       {/* MODAL LIMITE OU FONCTIONNALITÉ PLAN SUPÉRIEUR */}
